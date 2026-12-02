@@ -18,7 +18,7 @@
   </header>
   <main class="main-content admin-content">
     <header class="admin-page-heading"><div><p class="eyebrow accent">ADMINISTRATION</p><h1>Database Management</h1></div><a class="btn btn-secondary" href="{{ url_for('database_tools_page') }}">Open database tools</a></header>
-    <p class="notice">Saved passwords are encrypted at rest and never sent back to the browser. Removing a saved connection does not delete its database.</p>
+    <p class="notice">Saved passwords are encrypted at rest and are never included in connection lists. An Admin must re-enter their password to reveal one; revealed passwords are hidden again after 30 seconds. Removing a saved connection does not delete its database.</p>
     <p id="connectionNotice" class="notice d-none" role="status" aria-live="polite"></p>
     <section class="admin-section" aria-labelledby="connectionFormTitle">
       <h2 id="connectionFormTitle">Add connection</h2>
@@ -65,6 +65,7 @@
                     <button class="btn btn-sm btn-primary" type="button" data-connect-connection>Connect</button>
                   {% endif %}
                   <button class="btn btn-sm btn-secondary" type="button" data-edit-connection>Edit</button>
+                  <button class="btn btn-sm btn-secondary" type="button" data-reveal-credential>Reveal password</button>
                   <button class="btn btn-sm btn-outline-secondary" type="button" data-remove-connection>Remove</button>
                 </div></td>
               </tr>
@@ -75,6 +76,29 @@
         </table>
       </div>
     </section>
+    <dialog class="user-dialog credential-vault-dialog" id="credentialVaultDialog" aria-labelledby="credentialVaultTitle">
+      <div class="user-dialog-header">
+        <h2 id="credentialVaultTitle">Reveal saved password</h2>
+        <button class="btn btn-sm btn-outline-secondary" type="button" id="closeCredentialVault">Close</button>
+      </div>
+      <p class="user-dialog-status" id="credentialVaultStatus" role="status" aria-live="polite"></p>
+      <p id="credentialVaultConnection"></p>
+      <form class="admin-form" id="credentialVaultForm">
+        <label>Current Admin password<input name="current_password" type="password" autocomplete="current-password" maxlength="1024" required></label>
+        <div class="user-dialog-actions">
+          <button class="btn btn-primary" id="verifyCredentialVault" type="submit">Verify and reveal</button>
+        </div>
+      </form>
+      <section id="credentialRevealResult" hidden>
+        <label for="credentialPassword">Database password</label>
+        <div class="credential-password-field">
+          <input id="credentialPassword" type="password" readonly autocomplete="off" aria-label="Saved database password">
+          <button class="btn btn-secondary" id="toggleCredentialPassword" type="button">Show</button>
+          <button class="btn btn-secondary" id="copyCredentialPassword" type="button">Copy</button>
+        </div>
+        <p class="user-dialog-status">This password is automatically hidden after 30 seconds.</p>
+      </section>
+    </dialog>
   </main>
   <script src="/static/shared/js/database-management.js?v=1" defer></script>
 </body>

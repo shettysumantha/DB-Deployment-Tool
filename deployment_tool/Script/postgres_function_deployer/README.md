@@ -79,6 +79,8 @@ Edit `.env` locally. It may contain secrets and must never be pushed to GitHub. 
 
 Set `DATABASE_CREDENTIALS_ENCRYPTION_KEY` to a generated Fernet key before saving database connections. The Database Management store encrypts connection passwords at rest and never returns them in list/detail responses. Keep the key in the hosting provider's secret environment, separate from source control. Changing or losing the key makes stored passwords unreadable; retain the current key or re-save all connection passwords after rotating it. `APP_DATABASE_URL` is an internal application connection and is not automatically added to the Database Management list.
 
+Admins can reveal a password for a saved connection from **Admin → Database Management** after re-entering their Admin password. Reveals are audited, limited to five failed re-authentication attempts per account and IP within 15 minutes, not cached by the browser, and hidden again after 30 seconds or when the page loses focus. This vault only covers connections explicitly saved in Database Management; it does not display `APP_DATABASE_URL`, `PG_PASSWORD`, or other `.env` secrets on the login page. If the encryption key is lost, saved connection passwords cannot be recovered and must be re-entered.
+
 ### Application variables
 
 ```env
@@ -102,7 +104,15 @@ The DBA must manually execute `database_security.sql` in PostgreSQL/DB Solo befo
 .\.venv\Scripts\python.exe init_security.py
 ```
 
-For an existing application database, manually apply each new SQL migration under `database/migrations/` before using its feature. Apply `database/migrations/20261101_module_endpoint_catalog.sql` first, then `database/migrations/20261101_database_tool_modules.sql`, followed by `database/migrations/20261101_z_module_api_catalog.sql`, `database/migrations/20261101_zz_module_api_assignments.sql`, and `database/migrations/20261101_zzz_menu_classification.sql`. The API catalog migrations add named internal/external API records, allow modules without a parent menu, repair stale links to inactive navigation menus, align direct module access with user module assignments, and assign the DB Compare and DB Schema Tracker APIs. The last migration adds menu/module classification and external API web URLs, and removes configuration modules from normal user assignments. The Module Management API table lists only APIs linked to active modules; API selectors still offer the full catalog for assigning APIs. New installations receive the schema from `database_security.sql`. The migrations use CockroachDB-compatible PostgreSQL syntax. Migrations are never run automatically by Flask.
+For the local Docker PostgreSQL stack in this repository, apply the application schema and migrations to the selected local database with:
+
+```powershell
+.\database\apply_local_migrations.ps1 -Database testing_db
+```
+
+The script points the application `.env` at the selected local database using credentials from `docker/PostgreSQL/.env`, starts the PostgreSQL and pgAdmin Compose services, then runs the canonical security schema and migrations in dependency order. Docker Desktop must be running. It never runs automatically when Flask starts.
+
+For an existing application database, manually apply each new SQL migration under `database/migrations/` before using its feature. Apply `database/migrations/20261101_module_endpoint_catalog.sql` first, then `database/migrations/20261101_database_tool_modules.sql`, followed by `database/migrations/20261101_z_module_api_catalog.sql`, `database/migrations/20261101_zz_module_api_assignments.sql`, and `database/migrations/20261101_zzz_menu_classification.sql`. Apply `database/migrations/20261201_admin_database_tool_execute_permissions.sql` afterward to ensure Admin can execute the SQL Query Tool and Database Health features. The API catalog migrations add named internal/external API records, allow modules without a parent menu, repair stale links to inactive navigation menus, align direct module access with user module assignments, and assign the DB Compare and DB Schema Tracker APIs. The last migration adds menu/module classification and external API web URLs, and removes configuration modules from normal user assignments. The Module Management API table lists only APIs linked to active modules; API selectors still offer the full catalog for assigning APIs. New installations receive the schema from `database_security.sql`. The migrations use CockroachDB-compatible PostgreSQL syntax. Migrations are never run automatically by Flask.
 
 ### Module registry
 

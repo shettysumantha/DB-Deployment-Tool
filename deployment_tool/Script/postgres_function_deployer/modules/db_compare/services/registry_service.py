@@ -1,7 +1,7 @@
 import os
 from contextlib import contextmanager
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from dotenv import load_dotenv
 
@@ -55,9 +55,9 @@ def _application_database_config():
     return {
         "host": parsed.hostname,
         "port": parsed.port or 5432,
-        "database": (parsed.path or "").lstrip("/"),
-        "username": parsed.username or "",
-        "password": parsed.password or "",
+        "database": unquote((parsed.path or "").lstrip("/")),
+        "username": unquote(parsed.username or ""),
+        "password": unquote(parsed.password or ""),
         "sslmode": sslmode,
     }
 

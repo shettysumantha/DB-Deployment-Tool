@@ -255,6 +255,13 @@ CREATE TABLE IF NOT EXISTS app_security.role_module_permissions (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (role_id, module_id)
 );
+CREATE TABLE IF NOT EXISTS app_security.user_module_access (
+    user_id BIGINT NOT NULL REFERENCES app_security.users(user_id) ON DELETE CASCADE,
+    module_id BIGINT NOT NULL REFERENCES app_security.modules(module_id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, module_id)
+);
 
 -- DATABASE DOCUMENTATION
 -- COMMENT statements are repeatable and document the purpose and references
@@ -619,6 +626,7 @@ CREATE INDEX IF NOT EXISTS idx_app_security_reset_tokens_user ON app_security.pa
 CREATE INDEX IF NOT EXISTS idx_app_security_reset_tokens_expiry ON app_security.password_reset_tokens(expires_at);
 CREATE INDEX IF NOT EXISTS idx_app_security_audit_logs_created ON app_security.audit_logs(created_at);
 
+DROP FUNCTION IF EXISTS app_security.fn_get_users(INTEGER, INTEGER, BIGINT);
 CREATE OR REPLACE FUNCTION app_security.fn_get_users(
     p_limit INTEGER DEFAULT 50,
     p_offset INTEGER DEFAULT 0,
@@ -635,7 +643,7 @@ RETURNS TABLE (
     last_login_at TIMESTAMPTZ,
     roles TEXT,
     modules TEXT,
-    module_ids BIGINT[]
+    module_ids TEXT
 )
 LANGUAGE SQL
 STABLE
@@ -657,8 +665,8 @@ AS $function$
                 THEN COALESCE(assigned_modules.module_names, '')
                 ELSE COALESCE(inherited_modules.module_names, '') END,
            CASE WHEN u.module_access_configured
-                THEN COALESCE(assigned_modules.module_ids, ARRAY[]::BIGINT[])
-                ELSE COALESCE(inherited_modules.module_ids, ARRAY[]::BIGINT[]) END
+                THEN COALESCE(assigned_modules.module_ids, '')
+                ELSE COALESCE(inherited_modules.module_ids, '') END
     FROM page_users AS u
     LEFT JOIN LATERAL (
         SELECT string_agg(r.role_name, ', ' ORDER BY r.role_name) AS roles
@@ -668,14 +676,14 @@ AS $function$
     ) AS role_data ON TRUE
     LEFT JOIN LATERAL (
         SELECT string_agg(m.menu_name, ', ' ORDER BY m.menu_name) AS module_names,
-               array_agg(a.menu_id ORDER BY a.menu_id) AS module_ids
+               string_agg(a.menu_id::TEXT, ',' ORDER BY a.menu_id) AS module_ids
         FROM app_security.user_menu_access AS a
         LEFT JOIN app_security.menus AS m ON m.menu_id = a.menu_id
         WHERE a.user_id = u.user_id
     ) AS assigned_modules ON TRUE
     LEFT JOIN LATERAL (
         SELECT string_agg(DISTINCT m.menu_name, ', ' ORDER BY m.menu_name) AS module_names,
-               array_agg(DISTINCT m.menu_id ORDER BY m.menu_id) AS module_ids
+               string_agg(DISTINCT m.menu_id::TEXT, ',' ORDER BY m.menu_id::TEXT) AS module_ids
         FROM app_security.user_roles AS ur
         JOIN app_security.roles AS r ON r.role_id = ur.role_id AND r.is_active
         JOIN app_security.role_menu_permissions AS p

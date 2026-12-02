@@ -446,6 +446,7 @@ def execute_read_query(config, sql):
         with connection.cursor(name=f"db_query_{secrets.token_hex(8)}") as cursor:
             cursor.itersize = QUERY_FETCH_BATCH
             cursor.execute(query)
+            batch = cursor.fetchmany(QUERY_FETCH_BATCH)
             if cursor.description is None:
                 raise ValueError("The query did not return a result set.")
             if len(cursor.description) > QUERY_MAX_COLUMNS:
@@ -455,10 +456,7 @@ def execute_read_query(config, sql):
             response_size = 0
             truncated = False
             truncation_reason = None
-            while len(rows) <= QUERY_MAX_ROWS:
-                batch = cursor.fetchmany(QUERY_FETCH_BATCH)
-                if not batch:
-                    break
+            while batch:
                 for row in batch:
                     if len(rows) == QUERY_MAX_ROWS:
                         truncated = True
@@ -481,6 +479,7 @@ def execute_read_query(config, sql):
                     response_size += row_size
                 if truncated:
                     break
+                batch = cursor.fetchmany(QUERY_FETCH_BATCH)
             return {
                 "columns": columns,
                 "rows": [[_json_value(value) for value in row] for row in rows],

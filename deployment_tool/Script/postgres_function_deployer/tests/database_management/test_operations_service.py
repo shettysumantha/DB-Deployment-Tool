@@ -211,10 +211,10 @@ class DatabaseOperationsServiceTests(unittest.TestCase):
 
     def test_query_execution_is_read_only_bounded_and_timed(self):
         class FakeCursor:
-            description = [SimpleNamespace(name="id")]
             itersize = 0
 
             def __init__(self):
+                self.description = None
                 self.executed = []
                 self.offset = 0
 
@@ -229,6 +229,8 @@ class DatabaseOperationsServiceTests(unittest.TestCase):
 
             def fetchmany(self, size):
                 self.fetch_size = size
+                if self.description is None:
+                    self.description = [SimpleNamespace(name="id")]
                 batch = [(value,) for value in range(self.offset, min(self.offset + size, 501))]
                 self.offset += len(batch)
                 return batch

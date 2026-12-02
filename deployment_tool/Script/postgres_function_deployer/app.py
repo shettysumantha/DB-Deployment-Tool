@@ -21,7 +21,7 @@ from core.ai_assistant.ollama_service import AssistantError, UnsafePromptError, 
 from core.database.db_service import clean_config, safe_error, test_connection
 from core.error_logging import DatabaseErrorLogHandler, list_error_logs
 from core.module_registry.module_service import ModuleCodeConflictError, check_module_health, convert_menu_to_module, create_internal_module, deregister_module, get_launch_target, get_module_by_code, list_api_endpoints, list_assignable_api_catalog, list_available_modules, list_configured_api_catalog, list_module_api_catalog_assignments, list_module_api_endpoint_assignments, list_module_permissions, list_modules as registered_modules, list_navigation_menus, list_parent_menus, module_permission, register_module, save_external_api, save_internal_api, save_module_permissions, set_api_enabled, set_module_enabled, sync_internal_api_catalog, sync_internal_api_endpoints, update_module, validate_module_registration
-from core.security.security_service import UserNotFoundError, admin_exists, audit_event, authenticate, change_password, complete_password_reset, create_bootstrap_admin, create_user, delete_menu, get_profile, get_user_management_detail, get_user_management_edit_data, has_permission, initialize_security, list_menus, list_modules, list_role_permissions, list_roles, list_user_management_data, list_user_management_page, list_users, logout, record_failed_login, request_password_reset, save_menu, save_permissions, save_role, update_profile, update_user, user_has_role, user_menus, user_roles, user_session_state
+from core.security.security_service import UserNotFoundError, admin_exists, audit_event, authenticate, change_password, complete_password_reset, create_bootstrap_admin, create_user, credential_reveal_is_locked, delete_menu, get_profile, get_user_management_detail, get_user_management_edit_data, has_permission, initialize_security, list_menus, list_modules, list_role_permissions, list_roles, list_user_management_data, list_user_management_page, list_users, logout, record_failed_login, request_password_reset, save_menu, save_permissions, save_role, update_profile, update_user, user_has_role, user_menus, user_roles, user_session_state, verify_user_password
 from modules.database_management.credential_service import connection_config, delete_database, get_database, get_database_password, list_databases, save_database, update_database
 from modules.database_management.operations_service import execute_read_query, inspect_database, vacuum_analyze
 from modules.db_compare.services.backup_service import create_backup, safe_backup_path
@@ -1246,6 +1246,54 @@ def admin_database_connection_delete_api(database_id):
         return jsonify({"error": "Unable to remove the saved database connection."}), 500
 
 
+@app.post("/api/admin/database-connections/<int:database_id>/reveal")
+def admin_database_connection_reveal_api(database_id):
+    require_permission("DATABASE_MANAGEMENT")
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"error": "A JSON object is required."}), 400
+
+    current_password = payload.get("current_password")
+    if not isinstance(current_password, str) or not current_password or len(current_password) > 1024:
+        return jsonify({"error": "Enter your current Admin password."}), 400
+
+    actor_id = session["user_id"]
+    remote_ip = request.remote_addr or "unknown"
+    try:
+        if credential_reveal_is_locked(actor_id, remote_ip):
+            return jsonify({"error": "Too many failed attempts. Try again in 15 minutes."}), 429
+
+        if not verify_user_password(actor_id, current_password):
+            audit_event(
+                "DATABASE_CREDENTIAL_REVEAL_FAILED",
+                actor_id=actor_id,
+                details={"credential_id": database_id, "remote_ip": remote_ip},
+            )
+            return jsonify({"error": "Admin password verification failed."}), 403
+
+        password = get_database_password(database_id)
+        if password is None:
+            return jsonify({"error": "This saved connection has no stored password."}), 404
+
+        audit_event(
+            "DATABASE_CREDENTIAL_REVEALED",
+            actor_id=actor_id,
+            details={"credential_id": database_id, "remote_ip": remote_ip},
+        )
+        response = jsonify({"password": password})
+        response.headers["Cache-Control"] = "no-store, private"
+        response.headers["Pragma"] = "no-cache"
+        return response
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 404
+    except Exception:
+        app.logger.exception(
+            "Database credential reveal failed for connection %s",
+            database_id,
+        )
+        return jsonify({"error": "Unable to reveal this saved database password."}), 503
+
+
 def _clear_database_connection_state():
     session.pop("active_database_id", None)
     session.pop("connected_database_id", None)
@@ -1796,9 +1844,9 @@ def _connect(role):
     try:
         config = _payload_config(payload)
         details = test_connection(config)
-        vault_for_session()[role] = config
         if role == "live":
             ensure_registry(config)
+        vault_for_session()[role] = config
         return jsonify(public_connection(role, True, details))
     except Exception as exc:
         return jsonify(public_connection(role, False, error=safe_error(exc, payload.get("password", "")))), 400

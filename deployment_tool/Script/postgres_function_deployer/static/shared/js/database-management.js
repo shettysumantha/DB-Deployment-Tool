@@ -3,6 +3,14 @@ const connectionNotice = document.getElementById("connectionNotice");
 const saveConnectionButton = document.getElementById("saveDatabaseConnection");
 const cancelEditButton = document.getElementById("cancelDatabaseEdit");
 const connectionCsrf = document.querySelector('meta[name="csrf-token"]').content;
+const credentialVaultDialog = document.getElementById("credentialVaultDialog");
+const credentialVaultForm = document.getElementById("credentialVaultForm");
+const credentialVaultStatus = document.getElementById("credentialVaultStatus");
+const credentialRevealResult = document.getElementById("credentialRevealResult");
+const credentialPassword = document.getElementById("credentialPassword");
+const toggleCredentialPassword = document.getElementById("toggleCredentialPassword");
+let credentialRevealTimer;
+let selectedCredentialId;
 
 function showConnectionNotice(message, error = false) {
   connectionNotice.textContent = message;
@@ -24,6 +32,7 @@ function resetConnectionForm() {
 async function sendConnectionRequest(url, method, body) {
   const response = await fetch(url, {
     method,
+    cache: "no-store",
     credentials: "same-origin",
     headers: {
       "Content-Type": "application/json",
@@ -62,6 +71,88 @@ connectionForm.addEventListener("submit", async (event) => {
 cancelEditButton.addEventListener("click", () => {
   resetConnectionForm();
   connectionNotice.classList.add("d-none");
+});
+
+function hideRevealedCredential(message = "") {
+  window.clearTimeout(credentialRevealTimer);
+  credentialPassword.value = "";
+  credentialPassword.type = "password";
+  toggleCredentialPassword.textContent = "Show";
+  credentialRevealResult.hidden = true;
+  credentialVaultForm.hidden = false;
+  credentialVaultForm.reset();
+  credentialVaultStatus.textContent = message;
+}
+
+document.querySelectorAll("[data-reveal-credential]").forEach((button) => {
+  button.addEventListener("click", () => {
+    const row = button.closest("[data-connection-id]");
+    selectedCredentialId = row.dataset.connectionId;
+    document.getElementById("credentialVaultConnection").textContent =
+      `${row.dataset.host} → ${row.dataset.database}`;
+    credentialVaultStatus.textContent = "Re-enter your Admin password to view this saved credential.";
+    credentialVaultDialog.showModal();
+    credentialVaultForm.elements.current_password.focus();
+  });
+});
+
+credentialVaultForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const verifyButton = document.getElementById("verifyCredentialVault");
+  const currentPassword = credentialVaultForm.elements.current_password.value;
+  verifyButton.disabled = true;
+  credentialVaultStatus.textContent = "Verifying Admin password…";
+  try {
+    const result = await sendConnectionRequest(
+      `/api/admin/database-connections/${encodeURIComponent(selectedCredentialId)}/reveal`,
+      "POST",
+      { current_password: currentPassword },
+    );
+    credentialPassword.value = result.password;
+    result.password = "";
+    credentialVaultForm.hidden = true;
+    credentialRevealResult.hidden = false;
+    credentialVaultStatus.textContent = "Password revealed.";
+    credentialRevealTimer = window.setTimeout(
+      () => hideRevealedCredential("Password hidden. Re-enter your Admin password to reveal it again."),
+      30_000,
+    );
+  } catch (error) {
+    credentialVaultStatus.textContent = error.message;
+  } finally {
+    credentialVaultForm.elements.current_password.value = "";
+    verifyButton.disabled = false;
+  }
+});
+
+toggleCredentialPassword.addEventListener("click", () => {
+  const showing = credentialPassword.type === "text";
+  credentialPassword.type = showing ? "password" : "text";
+  toggleCredentialPassword.textContent = showing ? "Show" : "Hide";
+});
+
+document.getElementById("copyCredentialPassword").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(credentialPassword.value);
+    credentialVaultStatus.textContent = "Password copied to clipboard.";
+  } catch {
+    credentialVaultStatus.textContent = "Clipboard access failed. Select and copy the revealed password manually.";
+  }
+});
+
+document.getElementById("closeCredentialVault").addEventListener("click", () => {
+  credentialVaultDialog.close();
+});
+
+credentialVaultDialog.addEventListener("close", () => {
+  hideRevealedCredential();
+  selectedCredentialId = undefined;
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && !credentialRevealResult.hidden) {
+    hideRevealedCredential("Password hidden when the page lost focus.");
+  }
 });
 
 document.querySelectorAll("[data-edit-connection]").forEach((button) => {
