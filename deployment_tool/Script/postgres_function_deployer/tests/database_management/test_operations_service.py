@@ -51,6 +51,11 @@ class DatabaseOperationsServiceTests(unittest.TestCase):
                         "connected_as": "monitor",
                         "server_version": "PostgreSQL 16",
                     }]
+                elif "pg_postmaster_start_time" in query:
+                    self.rows = [{
+                        "server_started_at": "2026-11-01 10:00:00+00",
+                        "server_uptime_seconds": 3600,
+                    }]
                 elif "pg_database_size(current_database())" in query:
                     self.rows = [{"database_size_bytes": 2048}]
                 elif "FROM pg_database" in query:
@@ -163,6 +168,9 @@ class DatabaseOperationsServiceTests(unittest.TestCase):
             result = operations_service.inspect_database({"host": "db"})
 
         self.assertEqual(result["overview"]["database_name"], "demo")
+        self.assertEqual(result["overview"]["server_status"], "reachable")
+        self.assertEqual(result["overview"]["server_uptime_seconds"], 3600)
+        self.assertTrue(result["availability"]["server_uptime"])
         self.assertEqual(result["overview"]["connection_utilization_percent"], 30)
         self.assertEqual(result["storage"]["total_table_size_bytes"], 1000)
         self.assertEqual(result["storage"]["total_index_size_bytes"], 500)

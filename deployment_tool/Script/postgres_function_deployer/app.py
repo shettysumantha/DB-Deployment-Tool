@@ -1087,6 +1087,11 @@ def database_health_api():
     record = _connected_database_record()
     if not record:
         return jsonify({"error": "Connect to a saved database connection first."}), 409
+    g.database_error_context = {
+        "id": record["id"],
+        "name": record["databaseName"],
+        "host": record["host"],
+    }
     try:
         config = _payload_config({"database_id": record["id"]})
         return jsonify({
@@ -1100,6 +1105,7 @@ def database_health_api():
             **inspect_database(config),
         })
     except Exception as exc:
+        g.error_http_status = 503
         app.logger.exception("Database health inspection failed for connection %s", record["id"])
         return jsonify({"error": safe_error(exc)}), 503
 
@@ -1113,6 +1119,11 @@ def database_query_api():
     record = _connected_database_record()
     if not record:
         return jsonify({"error": "Connect to a saved database connection first."}), 409
+    g.database_error_context = {
+        "id": record["id"],
+        "name": record["databaseName"],
+        "host": record["host"],
+    }
     operation = payload.get("operation", "query")
     try:
         config = _payload_config({"database_id": record["id"]})
@@ -1133,6 +1144,7 @@ def database_query_api():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except Exception as exc:
+        g.error_http_status = 400
         app.logger.exception(
             "Database operation failed for saved connection %s",
             record["id"],
@@ -1319,11 +1331,22 @@ def _connected_database_record():
 @app.post("/api/database-connections/<int:database_id>/connect")
 def connect_saved_database_api(database_id):
     _require_database_tool_permission()
+    g.database_error_context = {"id": database_id}
     try:
         record = get_database(database_id)
+        g.database_error_context.update({
+            "name": record["databaseName"],
+            "host": record["host"],
+        })
         details = test_connection(_payload_config({"database_id": database_id}))
     except Exception as exc:
         _clear_database_connection_state()
+        if isinstance(exc, psycopg2.Error):
+            g.error_http_status = 400
+            app.logger.exception(
+                "Saved database connection failed for connection %s",
+                database_id,
+            )
         return jsonify({"error": safe_error(exc), "connected_connection": None}), 400
     session["connected_database_id"] = record["id"]
     session.permanent = True

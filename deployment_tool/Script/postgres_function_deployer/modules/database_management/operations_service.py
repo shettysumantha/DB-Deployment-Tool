@@ -215,6 +215,19 @@ def inspect_database(config):
             )
             facts = dict(facts)
             availability = {}
+            uptime_rows, uptime_supported = _optional_health_query(
+                cursor,
+                connection,
+                """
+                SELECT pg_postmaster_start_time()::text AS server_started_at,
+                       EXTRACT(EPOCH FROM
+                           (clock_timestamp() - pg_postmaster_start_time())
+                       )::bigint AS server_uptime_seconds
+                """,
+            )
+            availability["server_uptime"] = uptime_supported
+            if uptime_rows:
+                facts.update(dict(uptime_rows[0]))
             metrics = {
                 "database_size": """
                     SELECT pg_database_size(current_database())::bigint AS database_size_bytes
@@ -370,6 +383,9 @@ def inspect_database(config):
             "database_name": facts.get("database_name"),
             "connected_as": facts.get("connected_as"),
             "server": facts.get("server_version"),
+            "server_status": "reachable",
+            "server_started_at": facts.get("server_started_at"),
+            "server_uptime_seconds": facts.get("server_uptime_seconds"),
             "database_size_bytes": facts.get("database_size_bytes"),
             "current_connections": current_connections,
             "max_connections": max_connections,

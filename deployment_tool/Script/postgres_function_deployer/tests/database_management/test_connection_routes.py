@@ -88,6 +88,42 @@ class DatabaseConnectionRouteTests(unittest.TestCase):
         with self.client.session_transaction() as user_session:
             self.assertNotIn("connected_database_id", user_session)
 
+    def test_database_server_connection_error_is_logged_with_saved_connection_context(self):
+        from flask import g
+
+        record = {
+            "id": 22,
+            "host": "db.example.test",
+            "databaseName": "demo",
+        }
+        error_contexts = []
+
+        def capture_error_context(*_args, **_kwargs):
+            error_contexts.append(dict(g.database_error_context))
+
+        with patch.object(self.app_module, "get_database", return_value=record), patch.object(
+            self.app_module,
+            "_payload_config",
+            return_value={"database": "demo"},
+        ), patch.object(
+            self.app_module,
+            "test_connection",
+            side_effect=self.app_module.psycopg2.OperationalError("server unavailable"),
+        ), patch.object(
+            self.app_module.app.logger, "exception", side_effect=capture_error_context
+        ) as log_exception:
+            response = self.client.post(
+                "/api/database-connections/22/connect",
+                headers=self._headers(),
+            )
+
+        self.assertEqual(response.status_code, 400)
+        log_exception.assert_called_once()
+        self.assertEqual(
+            error_contexts,
+            [{"id": 22, "name": "demo", "host": "db.example.test"}],
+        )
+
     def test_legacy_auto_selected_connection_is_not_treated_as_connected(self):
         with self.client.session_transaction() as user_session:
             user_session["active_database_id"] = 17
@@ -338,7 +374,11 @@ class DatabaseConnectionRouteTests(unittest.TestCase):
         inspect_database.assert_called_once_with({"database": "demo"})
 
     def test_vacuum_analyze_requires_explicit_confirmation(self):
-        record = {"id": 22}
+        record = {
+            "id": 22,
+            "host": "db.example.test",
+            "databaseName": "demo",
+        }
         with patch.object(self.app_module, "_connected_database_record", return_value=record), patch.object(
             self.app_module, "_payload_config", return_value={"database": "demo"}
         ), patch.object(self.app_module, "vacuum_analyze") as vacuum_analyze:

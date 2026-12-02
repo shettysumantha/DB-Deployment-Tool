@@ -239,10 +239,15 @@ CREATE TABLE IF NOT EXISTS public.tbl_errorlogs (
     http_status INTEGER,
     user_id BIGINT,
     username VARCHAR(100),
-    request_id VARCHAR(64)
+    request_id VARCHAR(64),
+    database_connection_id BIGINT,
+    database_name VARCHAR(255),
+    database_host VARCHAR(255)
 );
 CREATE INDEX IF NOT EXISTS ix_tbl_errorlogs_logged_at
     ON public.tbl_errorlogs(logged_at DESC);
+CREATE INDEX IF NOT EXISTS ix_tbl_errorlogs_database_connection_id
+    ON public.tbl_errorlogs(database_connection_id, logged_at DESC);
 CREATE TABLE IF NOT EXISTS app_security.role_module_permissions (
     role_id BIGINT NOT NULL REFERENCES app_security.roles(role_id) ON DELETE CASCADE,
     module_id BIGINT NOT NULL REFERENCES app_security.modules(module_id) ON DELETE CASCADE,
