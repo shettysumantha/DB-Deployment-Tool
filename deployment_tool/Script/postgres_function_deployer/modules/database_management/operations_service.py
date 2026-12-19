@@ -215,6 +215,19 @@ def inspect_database(config):
             )
             facts = dict(facts)
             availability = {}
+            uptime_rows, uptime_supported = _optional_health_query(
+                cursor,
+                connection,
+                """
+                SELECT pg_postmaster_start_time()::text AS server_started_at,
+                       EXTRACT(EPOCH FROM
+                           (clock_timestamp() - pg_postmaster_start_time())
+                       )::bigint AS server_uptime_seconds
+                """,
+            )
+            availability["server_uptime"] = uptime_supported
+            if uptime_rows:
+                facts.update(dict(uptime_rows[0]))
             metrics = {
                 "database_size": """
                     SELECT pg_database_size(current_database())::bigint AS database_size_bytes
@@ -370,6 +383,9 @@ def inspect_database(config):
             "database_name": facts.get("database_name"),
             "connected_as": facts.get("connected_as"),
             "server": facts.get("server_version"),
+            "server_status": "reachable",
+            "server_started_at": facts.get("server_started_at"),
+            "server_uptime_seconds": facts.get("server_uptime_seconds"),
             "database_size_bytes": facts.get("database_size_bytes"),
             "current_connections": current_connections,
             "max_connections": max_connections,
@@ -446,6 +462,7 @@ def execute_read_query(config, sql):
         with connection.cursor(name=f"db_query_{secrets.token_hex(8)}") as cursor:
             cursor.itersize = QUERY_FETCH_BATCH
             cursor.execute(query)
+            batch = cursor.fetchmany(QUERY_FETCH_BATCH)
             if cursor.description is None:
                 raise ValueError("The query did not return a result set.")
             if len(cursor.description) > QUERY_MAX_COLUMNS:
@@ -455,10 +472,7 @@ def execute_read_query(config, sql):
             response_size = 0
             truncated = False
             truncation_reason = None
-            while len(rows) <= QUERY_MAX_ROWS:
-                batch = cursor.fetchmany(QUERY_FETCH_BATCH)
-                if not batch:
-                    break
+            while batch:
                 for row in batch:
                     if len(rows) == QUERY_MAX_ROWS:
                         truncated = True
@@ -481,6 +495,7 @@ def execute_read_query(config, sql):
                     response_size += row_size
                 if truncated:
                     break
+                batch = cursor.fetchmany(QUERY_FETCH_BATCH)
             return {
                 "columns": columns,
                 "rows": [[_json_value(value) for value in row] for row in rows],

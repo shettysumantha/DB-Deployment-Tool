@@ -69,7 +69,7 @@ AS $function$
     ) AS role_data ON TRUE
     LEFT JOIN LATERAL (
          SELECT string_agg(assigned.module_name, ', ') AS module_names,
-             string_agg(assigned.module_id::STRING, ',') AS module_ids
+             string_agg(assigned.module_id::TEXT, ',') AS module_ids
          FROM (
              SELECT m.module_id, m.module_name
              FROM app_security.user_module_access AS a
@@ -80,7 +80,7 @@ AS $function$
     ) AS assigned_modules ON TRUE
     LEFT JOIN LATERAL (
                   SELECT string_agg(inherited.module_name, ', ') AS module_names,
-                      string_agg(inherited.module_id::STRING, ',') AS module_ids
+                      string_agg(inherited.module_id::TEXT, ',') AS module_ids
                 FROM (
                         SELECT DISTINCT m.module_id, m.module_name
                         FROM app_security.user_roles AS ur

@@ -1,5 +1,6 @@
 .venv/
 .env
+docker/PostgreSQL/.env
 __pycache__/
 *.pyc
 generated_scripts/

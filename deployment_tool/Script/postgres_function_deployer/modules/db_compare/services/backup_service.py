@@ -16,7 +16,11 @@ def create_backup(object_type, record, deployment_id, version, previous_status):
     folder = BACKUP_ROOT / ('functions' if object_type == 'FUNCTION' else 'tables') / f'{now:%Y}' / f'{now:%m}'
     folder.mkdir(parents=True, exist_ok=True)
     suffix = record.get('signature', record.get('key', record.get('name', 'object')))
-    filename = f'BACKUP_{object_type}_{_safe(suffix)}_{now:%Y%m%d_%H%M%S_%f}.sql'
+    safe_suffix = _safe(suffix)
+    if len(safe_suffix) > 72:
+        digest = hashlib.sha256(str(suffix).encode('utf-8')).hexdigest()[:12]
+        safe_suffix = f'{safe_suffix[:72]}_{digest}'
+    filename = f'BACKUP_{object_type}_{safe_suffix}_{now:%Y%m%d_%H%M%S_%f}.sql'
     path = folder / filename
     definition = record.get('definition', '')
     if not definition:

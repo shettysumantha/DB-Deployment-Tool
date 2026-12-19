@@ -23,6 +23,9 @@ class ApplicationErrorLoggingTests(unittest.TestCase):
                 user_id=7,
                 username="admin",
                 request_id="request-id",
+                database_connection_id=22,
+                database_name="demo",
+                database_host="db.example.test",
             )
 
         parameters = connection.__enter__.return_value.cursor.return_value.__enter__.return_value.execute.call_args.args[1]
@@ -39,6 +42,11 @@ class ApplicationErrorLoggingTests(unittest.TestCase):
             session.update(user_id=7, username="admin")
             g.request_id = "request-id"
             g.error_http_status = 500
+            g.database_error_context = {
+                "id": 22,
+                "name": "demo",
+                "host": "db.example.test",
+            }
             exception = RuntimeError("module query failed")
             record = logging.LogRecord(
                 name="postgres_function_deployer.app",
@@ -64,6 +72,9 @@ class ApplicationErrorLoggingTests(unittest.TestCase):
             user_id=7,
             username="admin",
             request_id="request-id",
+            database_connection_id=22,
+            database_name="demo",
+            database_host="db.example.test",
         )
 
     def test_unhandled_error_handler_returns_generic_500_and_logs_request_id(self):
@@ -108,6 +119,22 @@ class ApplicationErrorLoggingTests(unittest.TestCase):
         self.assertIn("CREATE INDEX IF NOT EXISTS ix_tbl_errorlogs_logged_at", schema)
         self.assertIn("module VARCHAR(150)", schema)
         self.assertIn("operation VARCHAR(500)", schema)
+        self.assertIn("database_connection_id BIGINT", schema)
+        self.assertIn("database_name VARCHAR(255)", schema)
+        self.assertIn("database_host VARCHAR(255)", schema)
+
+    def test_database_health_error_context_migration_adds_connection_fields(self):
+        from pathlib import Path
+
+        app_root = Path(__file__).resolve().parents[2]
+        migration = (
+            app_root / "database" / "migrations"
+            / "20261202_database_health_error_context.sql"
+        ).read_text(encoding="utf-8")
+        self.assertIn("ADD COLUMN IF NOT EXISTS database_connection_id BIGINT", migration)
+        self.assertIn("ADD COLUMN IF NOT EXISTS database_name VARCHAR(255)", migration)
+        self.assertIn("ADD COLUMN IF NOT EXISTS database_host VARCHAR(255)", migration)
+        self.assertIn("ix_tbl_errorlogs_database_connection_id", migration)
 
     def test_database_tools_migration_seeds_permission_controlled_modules(self):
         from pathlib import Path

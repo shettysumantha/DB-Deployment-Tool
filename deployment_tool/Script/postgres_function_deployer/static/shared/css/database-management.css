@@ -3,6 +3,10 @@
 .admin-databases-table { min-width: 760px; }
 .admin-databases-table td, .admin-databases-table th { vertical-align: middle; }
 .admin-databases-table .row-actions { white-space: nowrap; }
+.credential-vault-dialog { width: min(520px, calc(100vw - 28px)); }
+.credential-vault-dialog > p { overflow-wrap: anywhere; }
+.credential-password-field { display: flex; align-items: center; gap: 8px; }
+.credential-password-field input { flex: 1; min-width: 0; }
 @media (max-width: 800px) {
   .database-connection-form { grid-template-columns: 1fr; }
   .database-form-actions { align-items: stretch; flex-wrap: wrap; }

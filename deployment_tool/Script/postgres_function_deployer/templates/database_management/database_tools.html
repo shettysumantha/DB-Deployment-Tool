@@ -29,7 +29,7 @@
         <label for="databaseConnectionSelect">Saved connection
           <select id="databaseConnectionSelect">
             {% for database in databases %}
-              <option value="{{ database.id }}"{% if database.id == connected_database_id %} selected{% endif %}>{{ database.database_alias or database.host }} → {{ database.databaseName }}</option>
+              <option value="{{ database.id }}"{% if database.id == connected_database_id %} selected{% endif %}>{{ database.databaseAlias or database.host }} → {{ database.databaseName }}</option>
             {% endfor %}
           </select>
         </label>

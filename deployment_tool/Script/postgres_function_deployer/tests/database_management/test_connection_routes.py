@@ -36,6 +36,7 @@ class DatabaseConnectionRouteTests(unittest.TestCase):
         with self.client.session_transaction() as user_session:
             user_session.update(
                 user_id=7,
+                username="admin",
                 session_version=1,
                 _csrf_token="test-csrf",
             )
@@ -86,6 +87,42 @@ class DatabaseConnectionRouteTests(unittest.TestCase):
         self.assertIsNone(response.json["connected_connection"])
         with self.client.session_transaction() as user_session:
             self.assertNotIn("connected_database_id", user_session)
+
+    def test_database_server_connection_error_is_logged_with_saved_connection_context(self):
+        from flask import g
+
+        record = {
+            "id": 22,
+            "host": "db.example.test",
+            "databaseName": "demo",
+        }
+        error_contexts = []
+
+        def capture_error_context(*_args, **_kwargs):
+            error_contexts.append(dict(g.database_error_context))
+
+        with patch.object(self.app_module, "get_database", return_value=record), patch.object(
+            self.app_module,
+            "_payload_config",
+            return_value={"database": "demo"},
+        ), patch.object(
+            self.app_module,
+            "test_connection",
+            side_effect=self.app_module.psycopg2.OperationalError("server unavailable"),
+        ), patch.object(
+            self.app_module.app.logger, "exception", side_effect=capture_error_context
+        ) as log_exception:
+            response = self.client.post(
+                "/api/database-connections/22/connect",
+                headers=self._headers(),
+            )
+
+        self.assertEqual(response.status_code, 400)
+        log_exception.assert_called_once()
+        self.assertEqual(
+            error_contexts,
+            [{"id": 22, "name": "demo", "host": "db.example.test"}],
+        )
 
     def test_legacy_auto_selected_connection_is_not_treated_as_connected(self):
         with self.client.session_transaction() as user_session:
@@ -141,6 +178,24 @@ class DatabaseConnectionRouteTests(unittest.TestCase):
         with self.client.session_transaction() as user_session:
             self.assertNotIn("connected_database_id", user_session)
 
+    def test_database_management_page_offers_protected_password_reveal(self):
+        record = {
+            "id": 17,
+            "host": "db.example.test",
+            "port": 5432,
+            "databaseName": "demo",
+            "username": "demo_user",
+            "environment": "TEST",
+            "sslmode": "require",
+        }
+        with patch.object(self.app_module, "list_databases", return_value=[record]):
+            response = self.client.get("/admin/databases")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Reveal password", response.data)
+        self.assertIn(b"credentialVaultDialog", response.data)
+        self.assertNotIn(b"saved-secret", response.data)
+
     def test_delete_removes_only_selected_saved_connection_and_clears_active_state(self):
         with self.client.session_transaction() as user_session:
             user_session["connected_database_id"] = 17
@@ -154,6 +209,65 @@ class DatabaseConnectionRouteTests(unittest.TestCase):
         delete_database.assert_called_once_with(17)
         with self.client.session_transaction() as user_session:
             self.assertNotIn("connected_database_id", user_session)
+
+    def test_reveal_requires_admin_reauthentication_and_returns_no_store_password(self):
+        with patch.object(self.app_module, "credential_reveal_is_locked", return_value=False), patch.object(
+            self.app_module,
+            "verify_user_password",
+            return_value=True,
+        ) as verify_user_password, patch.object(
+            self.app_module, "get_database_password", return_value="saved-secret",
+        ) as get_database_password, patch.object(self.app_module, "audit_event") as audit_event:
+            response = self.client.post(
+                "/api/admin/database-connections/17/reveal",
+                json={"current_password": "current-admin-password"},
+                headers=self._headers(),
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json, {"password": "saved-secret"})
+        self.assertEqual(response.headers["Cache-Control"], "no-store, private")
+        self.assertEqual(response.headers["Pragma"], "no-cache")
+        verify_user_password.assert_called_once_with(7, "current-admin-password")
+        get_database_password.assert_called_once_with(17)
+        audit_event.assert_called_once_with(
+            "DATABASE_CREDENTIAL_REVEALED",
+            actor_id=7,
+            details={"credential_id": 17, "remote_ip": "127.0.0.1"},
+        )
+
+    def test_reveal_denies_bad_password_and_audits_without_reading_secret(self):
+        with patch.object(self.app_module, "credential_reveal_is_locked", return_value=False), patch.object(
+            self.app_module, "verify_user_password", return_value=False,
+        ), patch.object(self.app_module, "get_database_password") as get_database_password, patch.object(
+            self.app_module, "audit_event",
+        ) as audit_event:
+            response = self.client.post(
+                "/api/admin/database-connections/17/reveal",
+                json={"current_password": "wrong-password"},
+                headers=self._headers(),
+            )
+
+        self.assertEqual(response.status_code, 403)
+        get_database_password.assert_not_called()
+        audit_event.assert_called_once_with(
+            "DATABASE_CREDENTIAL_REVEAL_FAILED",
+            actor_id=7,
+            details={"credential_id": 17, "remote_ip": "127.0.0.1"},
+        )
+
+    def test_reveal_lockout_stops_password_verification(self):
+        with patch.object(self.app_module, "credential_reveal_is_locked", return_value=True), patch.object(
+            self.app_module, "verify_user_password",
+        ) as verify_user_password:
+            response = self.client.post(
+                "/api/admin/database-connections/17/reveal",
+                json={"current_password": "current-admin-password"},
+                headers=self._headers(),
+            )
+
+        self.assertEqual(response.status_code, 429)
+        verify_user_password.assert_not_called()
 
     def test_database_health_requires_an_active_connection(self):
         with patch.object(self.app_module, "_connected_database_record", return_value=None), patch.object(
@@ -171,6 +285,19 @@ class DatabaseConnectionRouteTests(unittest.TestCase):
         self.assertIn(b"SQL Query Tool", response.data)
         self.assertIn(b"Restricted SQL query", response.data)
         self.assertIn(b'<div class="database-tools page-shell">', response.data)
+
+    def test_database_tools_page_displays_saved_connection_alias(self):
+        connection = {
+            "id": 17,
+            "databaseAlias": "Local testing_db",
+            "host": "127.0.0.1",
+            "databaseName": "testing_db",
+        }
+        with patch.object(self.app_module, "list_databases", return_value=[connection]):
+            response = self.client.get("/database-tools")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Local testing_db", response.data)
 
     def test_database_health_dashboard_uses_saved_connections(self):
         with patch.object(self.app_module, "list_databases", return_value=[]):
@@ -247,7 +374,11 @@ class DatabaseConnectionRouteTests(unittest.TestCase):
         inspect_database.assert_called_once_with({"database": "demo"})
 
     def test_vacuum_analyze_requires_explicit_confirmation(self):
-        record = {"id": 22}
+        record = {
+            "id": 22,
+            "host": "db.example.test",
+            "databaseName": "demo",
+        }
         with patch.object(self.app_module, "_connected_database_record", return_value=record), patch.object(
             self.app_module, "_payload_config", return_value={"database": "demo"}
         ), patch.object(self.app_module, "vacuum_analyze") as vacuum_analyze:

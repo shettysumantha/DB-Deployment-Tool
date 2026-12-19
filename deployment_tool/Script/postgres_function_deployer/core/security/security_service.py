@@ -167,6 +167,22 @@ def authenticate(identifier, password, admin_required=False):
     }
 
 
+def verify_user_password(user_id, password):
+    with security_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT password_hash
+                FROM app_security.users
+                WHERE user_id = %s AND is_active
+                """,
+                (user_id,),
+            )
+            user = cur.fetchone()
+
+    return bool(user and check_password_hash(user[0], password))
+
+
 def user_is_active(user_id):
     with security_connection() as conn:
         with conn.cursor() as cur:
@@ -364,6 +380,23 @@ def audit_event(
             )
 
         conn.commit()
+
+
+def credential_reveal_is_locked(user_id, remote_ip):
+    with security_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT COUNT(*) >= 5
+                FROM app_security.audit_logs
+                WHERE user_id = %s
+                  AND action = 'DATABASE_CREDENTIAL_REVEAL_FAILED'
+                  AND details ->> 'remote_ip' = %s
+                  AND created_at >= CURRENT_TIMESTAMP - INTERVAL '15 minutes'
+                """,
+                (user_id, remote_ip),
+            )
+            return cur.fetchone()[0]
 
 
 def admin_exists():

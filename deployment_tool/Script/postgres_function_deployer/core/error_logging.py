@@ -32,6 +32,9 @@ def write_error_log(
     user_id=None,
     username=None,
     request_id=None,
+    database_connection_id=None,
+    database_name=None,
+    database_host=None,
 ):
     with security_connection() as conn:
         with conn.cursor() as cursor:
@@ -39,9 +42,10 @@ def write_error_log(
                 """
                 INSERT INTO public.tbl_errorlogs (
                     log_level, error_type, error_message, module, operation,
-                    endpoint, http_method, http_status, user_id, username, request_id
+                    endpoint, http_method, http_status, user_id, username, request_id,
+                    database_connection_id, database_name, database_host
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """,
                 (
                     str(log_level)[:16],
@@ -55,6 +59,9 @@ def write_error_log(
                     user_id,
                     username[:100] if username else None,
                     request_id[:64] if request_id else None,
+                    database_connection_id,
+                    database_name[:255] if database_name else None,
+                    database_host[:255] if database_host else None,
                 ),
             )
         conn.commit()
@@ -74,9 +81,11 @@ def list_error_logs(limit=100, offset=0, search=None):
                OR operation ILIKE %s
                OR endpoint ILIKE %s
                OR username ILIKE %s
+               OR database_name ILIKE %s
+               OR database_host ILIKE %s
         """
         search_pattern = f"%{search}%"
-        parameters.extend([search_pattern] * 6)
+        parameters.extend([search_pattern] * 8)
     parameters.extend([limit, offset])
     with security_connection() as conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cursor:
@@ -84,7 +93,8 @@ def list_error_logs(limit=100, offset=0, search=None):
                 f"""
                 SELECT error_id, logged_at, log_level, error_type, error_message,
                        module, operation, endpoint, http_method, http_status,
-                       username, request_id
+                       username, request_id, database_connection_id,
+                       database_name, database_host
                 FROM public.tbl_errorlogs
                 {filter_clause}
                 ORDER BY logged_at DESC, error_id DESC
@@ -111,6 +121,9 @@ class DatabaseErrorLogHandler(logging.Handler):
         user_id = None
         username = None
         request_id = None
+        database_connection_id = None
+        database_name = None
+        database_host = None
         if has_request_context():
             endpoint = request.url_rule.rule if request.url_rule else request.path
             module = request.blueprint or request.endpoint
@@ -120,6 +133,10 @@ class DatabaseErrorLogHandler(logging.Handler):
             user_id = session.get("user_id")
             username = session.get("username")
             request_id = getattr(g, "request_id", None)
+            database_context = getattr(g, "database_error_context", {})
+            database_connection_id = database_context.get("id")
+            database_name = database_context.get("name")
+            database_host = database_context.get("host")
 
         error_type = None
         if record.exc_info and record.exc_info[0]:
@@ -140,6 +157,9 @@ class DatabaseErrorLogHandler(logging.Handler):
                 user_id=user_id,
                 username=username,
                 request_id=request_id,
+                database_connection_id=database_connection_id,
+                database_name=database_name,
+                database_host=database_host,
             )
         except Exception as exc:
             sys.stderr.write(

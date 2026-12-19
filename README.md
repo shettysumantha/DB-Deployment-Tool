@@ -40,6 +40,19 @@ Then open:
 http://127.0.0.1:5000
 ```
 
+## Local PostgreSQL with Docker
+
+The PostgreSQL and pgAdmin Compose setup is in `docker/PostgreSQL/`. Start Docker Desktop, then run:
+
+```powershell
+Set-Location .\docker\PostgreSQL
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\install.ps1
+```
+
+PostgreSQL is available at `localhost:5432`; pgAdmin is at `http://localhost:5050`.
+Keep `docker/PostgreSQL/.env` private; it contains local credentials.
+
 ## Important notes
 
 - Use the project virtual environment instead of the system Python; start with `.\.venv\Scripts\python.exe app.py` from the app folder.
