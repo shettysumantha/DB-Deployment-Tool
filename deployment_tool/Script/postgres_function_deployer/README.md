@@ -263,7 +263,7 @@ The existing deployment logic remains responsible for:
 - pre-deployment backup creation
 - backup registry and deployment history
 
-The notification service does not create backups. It only references or attaches files already present in the deployment result. Render's local filesystem is ephemeral, so generated SQL, backups, and the local SQLite registry can disappear after restart or redeploy. Use durable external storage or a durable database if those artifacts must survive; this project does not upload them automatically.
+The notification service does not create backups. It only references or attaches files already present in the deployment result. Backup SQL files contain database object definitions and are intentionally excluded from Git; the application does not automatically commit or upload them. Render's local filesystem is ephemeral, so generated SQL, backups, and the local SQLite registry can disappear after restart or redeploy. Use private durable storage if those artifacts must survive.
 
 A successful database deployment remains successful if email or mobile notification fails. Failure notification is attempted when a deployment returns a failure result, and notification errors are returned separately.
 
@@ -312,7 +312,7 @@ NOTIFICATION_MOBILE_TO, MOBILE_NOTIFICATION_WEBHOOK (optional)
 
 ## 10. Git Security
 
-The application directory `.gitignore` protects `.env`, `credentials.json`, `token.json`, `.venv/`, `__pycache__/`, `*.pyc`, `database_credentials.sqlite3`, `generated_scripts/`, and backups. Check before a future push:
+The application directory `.gitignore` protects `.env`, `credentials.json`, `token.json`, `.venv/`, `__pycache__/`, `*.pyc`, `database_credentials.sqlite3`, `generated_scripts/`, and backups. Backup SQL definitions are intentionally not auto-committed or pushed to GitHub. Check before a future push:
 
 ```powershell
 git status --short

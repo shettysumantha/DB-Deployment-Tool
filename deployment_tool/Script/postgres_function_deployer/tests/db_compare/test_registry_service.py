@@ -67,6 +67,30 @@ class CompareConnectionRouteTests(unittest.TestCase):
         for active_patch in reversed(self.patches):
             active_patch.stop()
 
+    def test_comparison_page_enables_deployment_actions_for_users_with_execute_permission(self):
+        response = self.client.get("/comparison")
+        page = response.get_data(as_text=True)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('data-can-deploy="true"', page)
+        self.assertIn('id="downloadCompareBtn"', page)
+        self.assertIn('id="generateBtnBottom"', page)
+        self.assertIn("Move to Live", page)
+
+    def test_comparison_page_hides_deployment_actions_without_execute_permission(self):
+        with patch.object(
+            self.app_module,
+            "module_permission",
+            side_effect=lambda _user_id, _module_code, permission="can_view": permission == "can_view",
+        ):
+            response = self.client.get("/comparison")
+        page = response.get_data(as_text=True)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('data-can-deploy="false"', page)
+        self.assertIn('id="downloadCompareBtn"', page)
+        self.assertIn('class="generated-sql-panel history-panel mt-4 d-none"', page)
+
     def test_failed_live_registry_setup_does_not_save_connection_in_session_vault(self):
         response = self.client.post(
             "/api/test-live-connection",

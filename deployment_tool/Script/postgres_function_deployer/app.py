@@ -1783,7 +1783,7 @@ def comparison_page():
     return render_template(
         "db_compare/index.html",
         database_defaults=PG_DEFAULTS,
-        can_deploy=False,
+        can_deploy=module_permission(session["user_id"], "DB_COMPARE", "can_execute"),
     )
 
 
