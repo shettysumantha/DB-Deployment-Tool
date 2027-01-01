@@ -1,22 +1,14 @@
 import logging
-from pathlib import Path
 
-from airflow.providers.postgres.hooks.postgres import PostgresHook
-
+from common.postgres import fetch_all, fetch_one
 
 _LOGGER = logging.getLogger(__name__)
-_POSTGRES_CONNECTION_ID = "dba_platform_readonly"
-_SQL_DIR = Path(__file__).resolve().parents[2] / "sql"
-
-
-def _read_query(filename):
-    return (_SQL_DIR / filename).read_text(encoding="utf-8")
 
 
 def summarize_ai_audit_log():
-    row = PostgresHook(postgres_conn_id=_POSTGRES_CONNECTION_ID).get_first(
-        _read_query("ai_audit_log_summary.sql")
-    )
+    row = fetch_one("ai_audit_log_summary/summary.sql")
+    if row is None:
+        raise RuntimeError("The audit summary query returned no row")
     event_count, latest_event_at = row
     summary = {
         "event_count": event_count,
@@ -31,8 +23,8 @@ def summarize_ai_audit_log():
 
 
 def summarize_ai_audit_log_daily(interval_start, interval_end):
-    rows = PostgresHook(postgres_conn_id=_POSTGRES_CONNECTION_ID).get_records(
-        _read_query("ai_audit_log_daily_summary.sql"),
+    rows = fetch_all(
+        "ai_audit_log_daily_summary/daily_summary.sql",
         parameters={
             "interval_start": interval_start,
             "interval_end": interval_end,

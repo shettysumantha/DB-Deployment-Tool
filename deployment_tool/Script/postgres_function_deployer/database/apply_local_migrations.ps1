@@ -20,7 +20,8 @@ $MigrationFiles = @(
     "/opt/application-database/migrations/20261101_zz_module_api_assignments.sql",
     "/opt/application-database/migrations/20261101_zzz_menu_classification.sql",
     "/opt/application-database/migrations/20261201_admin_database_tool_execute_permissions.sql",
-    "/opt/application-database/migrations/20261202_database_health_error_context.sql"
+    "/opt/application-database/migrations/20261202_database_health_error_context.sql",
+    "/opt/application-database/migrations/20270101_user_details_etl_tables.sql"
 )
 
 if (-not (Test-Path -LiteralPath $DockerEnvFile)) {
