@@ -753,18 +753,19 @@ code {
 }
 .diff-view {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   background: #101a20;
   border: 1px solid var(--line);
   overflow: auto;
   max-height: 70vh;
 }
 .diff-column {
-  min-width: 480px;
+  min-width: 0;
 }
 .diff-line {
   font: 12px/1.55 "DM Mono";
-  white-space: pre;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   padding: 1px 12px;
   border-bottom: 1px solid #1b2b33;
 }
@@ -779,6 +780,9 @@ code {
 .diff-line.empty {
   color: transparent;
   background: #16242a;
+}
+.diff-line.empty.missing {
+  background: #572e32;
 }
 .confirm-modal .modal-body {
   padding: 28px;
@@ -1300,18 +1304,19 @@ code {
 }
 .diff-view {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   background: #101a20;
   border: 1px solid var(--line);
   overflow: auto;
   max-height: 70vh;
 }
 .diff-column {
-  min-width: 480px;
+  min-width: 0;
 }
 .diff-line {
   font: 12px/1.55 "DM Mono";
-  white-space: pre;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   padding: 1px 12px;
   border-bottom: 1px solid #1b2b33;
 }
@@ -1326,6 +1331,9 @@ code {
 .diff-line.empty {
   color: transparent;
   background: #16242a;
+}
+.diff-line.empty.missing {
+  background: #572e32;
 }
 .confirm-modal .modal-body {
   padding: 28px;

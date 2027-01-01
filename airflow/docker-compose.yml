@@ -1,0 +1,32 @@
+name: dba-airflow
+
+services:
+  airflow:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: dba-airflow
+    restart: unless-stopped
+    command: standalone
+    environment:
+      AIRFLOW__CORE__EXECUTOR: SequentialExecutor
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/airflow/dags
+      AIRFLOW__API__AUTH_BACKENDS: airflow.api.auth.backend.session,airflow.api.auth.backend.basic_auth
+      AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
+    ports:
+      - "127.0.0.1:${AIRFLOW_PORT:-8080}:8080"
+    volumes:
+      - ./dags:/opt/airflow/dags:ro
+      - ./sql:/opt/airflow/sql:ro
+      - airflow_home:/opt/airflow
+    networks:
+      - postgres
+
+volumes:
+  airflow_home:
+
+networks:
+  postgres:
+    external: true
+    name: postgres-docker-management_default

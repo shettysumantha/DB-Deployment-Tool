@@ -3,7 +3,10 @@ function openTableDiff(key) {
   if (!item) return;
   $("diffTitle").textContent = `${item.key} (TABLE)`;
   setDiffStatus(item.status);
-  $("deployFromDiff").classList.toggle("d-none", !["NEW", "MODIFIED"].includes(item.status));
+  $("deployFromDiff").classList.toggle(
+    "d-none",
+    document.body.dataset.canDeploy !== "true" || !["NEW", "MODIFIED"].includes(item.status),
+  );
   $("deployFromDiff").dataset.key = encodeURIComponent(key);
   const changes = item.changes
     .map((change) => {

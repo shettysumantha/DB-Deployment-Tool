@@ -4,43 +4,99 @@
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
 	<meta name="csrf-token" content="{{ csrf_token }}">
-	<title>Local AI Assistant | DBA Operations Platform</title>
+	<title>Ask AI | DBA Operations Platform</title>
 	<link rel="stylesheet" href="/static/shared/css/style.css?v=enterprise3">
-	<link rel="stylesheet" href="/static/shared/css/assistant.css?v=1">
+	<link rel="stylesheet" href="/static/shared/css/assistant.css?v=3">
 </head>
-<body class="app-page">
+<body class="app-page assistant-page">
 	{% include 'shared/partials_sidebar.html' %}
 	<header class="topbar dashboard-topbar">
 		<div class="page-shell dashboard-topbar-inner">
-			<div class="brand"><span class="brand-mark">PG</span><div><div class="eyebrow">DBA OPERATIONS PLATFORM</div><h1>Local AI Assistant</h1></div></div>
+			<div class="brand"><span class="brand-mark">PG</span><div><div class="eyebrow">DBA OPERATIONS PLATFORM</div><h1>AI Assistant</h1></div></div>
 			<div class="header-user"><strong>{{ session.get('username') }}</strong><span>{{ current_roles|join(' / ') }}</span></div>
 		</div>
 	</header>
 	<main class="main-content assistant-content">
-		<header class="app-header">
-			<p class="eyebrow accent">AUTHENTICATED LOCAL DEMO</p>
-			<h1>Local AI Assistant</h1>
-			<p>Ask general questions about using the deployment platform. The assistant cannot inspect databases or perform deployments.</p>
+		<header class="app-header assistant-page-heading">
+			<div><p class="eyebrow accent">LOCAL AI · HUMAN APPROVAL REQUIRED</p><h1 id="assistantPageTitle">Ask AI</h1><p>Generate a read-only query, review its safety, and approve execution yourself.</p></div>
+			<span class="assistant-status{% if assistant_enabled %} is-enabled{% endif %}">{% if assistant_enabled %}OLLAMA ENABLED{% else %}OLLAMA DISABLED{% endif %}</span>
 		</header>
-		<section class="assistant-panel" aria-labelledby="assistantTitle">
-			<div class="assistant-panel-heading">
-				<div><p class="eyebrow accent">OLLAMA · {{ assistant_model }}</p><h2 id="assistantTitle">Ask a question</h2></div>
-				<span class="assistant-status">{% if assistant_enabled %}Enabled{% else %}Disabled{% endif %}</span>
-			</div>
-			{% if assistant_enabled %}
-				<p class="assistant-privacy">Prompts go only to the configured loopback Ollama service and are not stored by this application. Do not submit passwords, credentials, SQL statements, schema definitions, or production data.</p>
+		<div class="assistant-workspace">
+			<nav class="assistant-steps" aria-label="Query workflow">
+				<a class="assistant-step is-current" href="#ask-ai" data-step="ask">1 Ask</a>
+				<a class="assistant-step" href="#sql-review" data-step="review">2 Generate SQL</a>
+				<span class="assistant-step" data-step="safety">3 Safety check</span>
+				<span class="assistant-step" data-step="approval">4 Human approval</span>
+				<a class="assistant-step" href="#ai-audit-log" data-step="audit">5 Execute and log</a>
+			</nav>
+
+			<section class="assistant-context" aria-label="Execution context">
+				<div><strong>Database</strong><span id="assistantDatabaseName">{% if connected_database %}{{ connected_database.databaseName }} ({{ connected_database.environment }}){% else %}Not connected{% endif %}</span></div>
+				<div><strong>Access</strong><span>Read-only</span></div>
+				<div><strong>Model</strong><span>Local Ollama · {{ assistant_model }}</span></div>
+			</section>
+
+			{% if assistant_enabled and can_run_sql and databases %}
+				<div class="assistant-connection-row">
+					<label for="assistantDatabase">Database connection</label>
+					<select id="assistantDatabase" aria-describedby="assistantConnectionStatus">
+						<option value="">Select a saved database</option>
+						{% for database in databases %}
+							<option value="{{ database.id }}" data-name="{{ database.databaseName }}" data-environment="{{ database.environment }}"{% if connected_database and connected_database.id == database.id %} selected{% endif %}>{{ database.databaseAlias }} · {{ database.databaseName }} ({{ database.environment }})</option>
+						{% endfor %}
+					</select>
+					<button id="assistantConnect" class="btn btn-secondary" type="button">{% if connected_database %}Connect selected{% else %}Connect{% endif %}</button>
+					<span id="assistantConnectionStatus" role="status">{% if connected_database %}Connected{% else %}Choose a saved connection to continue.{% endif %}</span>
+				</div>
+			{% endif %}
+
+			{% if not assistant_enabled %}
+				<p class="assistant-disabled" role="status">The assistant is disabled. Enable <code>AI_ASSISTANT_ENABLED=true</code> and configure local Ollama to generate SQL. The workflow and audit log remain available for review.</p>
+			{% endif %}
+			<p class="assistant-privacy">Questions are sent only to the configured loopback Ollama service. The app does not store prompts, generated SQL, or query results in the audit log; it records the user, database, outcome, result count, and a query fingerprint. Do not include credentials, SQL, schema definitions, or production data.</p>
+			{% if assistant_enabled and not can_run_sql %}
+				<p class="assistant-permission-note" role="status">SQL generation and execution require <strong>SQL Query Tool · Execute</strong> permission.</p>
+			{% elif assistant_enabled and not connected_database %}
+				<p class="assistant-permission-note" role="status">Connect a saved database with a read-only account before asking AI to generate a query.</p>
+			{% endif %}
+			<section id="assistantAskView" class="assistant-card" aria-labelledby="assistantTitle">
+				<div class="assistant-card-heading"><div><p class="eyebrow accent">STEP 1 · ASK</p><h2 id="assistantTitle">What would you like to know?</h2></div><span class="assistant-model-label">LOCAL MODEL</span></div>
 				<div id="assistantMessages" class="assistant-messages" role="log" aria-live="polite" aria-relevant="additions"></div>
 				<form id="assistantForm" class="assistant-form">
-					<label for="assistantPrompt">Your question</label>
-					<textarea id="assistantPrompt" name="message" rows="4" maxlength="2000" required placeholder="For example: How do I prepare a safe, isolated demo?"></textarea>
-					<div class="assistant-form-actions"><small>Maximum 2,000 characters. Questions containing credentials or SQL are rejected.</small><button class="btn btn-primary" type="submit">Ask assistant</button></div>
+					<label for="assistantPrompt">Ask a database question</label>
+					<textarea id="assistantPrompt" name="message" rows="3" maxlength="2000" required placeholder="For example: Show the 5 largest tables in the public schema"{% if not assistant_enabled %} disabled{% endif %}></textarea>
+					<div class="assistant-form-actions"><small>Maximum 2,000 characters. Generated SQL is validated as read-only before review.</small><button class="btn btn-primary" type="submit"{% if not assistant_enabled or not can_run_sql or not connected_database %} disabled{% endif %}>Generate SQL <span aria-hidden="true">→</span></button></div>
 					<p id="assistantError" class="assistant-error" role="alert" hidden></p>
 				</form>
-			{% else %}
-				<p class="assistant-disabled" role="status">The assistant is disabled. To enable the personal-laptop demo, set <code>AI_ASSISTANT_ENABLED=true</code> and configure Ollama to listen on <code>127.0.0.1</code>. See the local setup guide.</p>
-			{% endif %}
-		</section>
+			</section>
+
+			<section id="assistantReviewView" class="assistant-card" aria-labelledby="assistantReviewTitle" hidden>
+				<div class="assistant-card-heading"><div><p class="eyebrow accent">STEPS 2–4 · REVIEW AND APPROVE</p><h2 id="assistantReviewTitle">SQL review and approval</h2></div><span class="assistant-safety-badge">READ-ONLY CHECK</span></div>
+				<p id="assistantReviewEmpty" class="assistant-permission-note">Generate a read-only query in Ask AI before reviewing it here.</p>
+				<div id="assistantReviewContent" hidden>
+					<p id="assistantReviewPrompt" class="assistant-review-prompt"></p>
+					<label for="assistantSql">Generated SQL · review before running</label>
+					<textarea id="assistantSql" class="assistant-sql-editor" rows="7" spellcheck="false" aria-describedby="assistantSafetyNote"></textarea>
+					<div class="assistant-safety-note" id="assistantSafetyNote"><strong>Safety check</strong><span>Only one SELECT/WITH statement is allowed. Writes, multiple statements, and unsafe functions are blocked; result rows and size are capped.</span></div>
+					<label class="assistant-approval"><input id="assistantApproval" type="checkbox"{% if not assistant_enabled or not can_run_sql or not connected_database %} disabled{% endif %}><span>I reviewed this query and approve running it against the connected database.</span></label>
+					<div class="assistant-form-actions"><button id="assistantBack" class="btn btn-secondary" type="button">Back to Ask AI</button><button id="assistantExecute" class="btn btn-primary" type="button" disabled>Approve and execute</button></div>
+					<p id="assistantReviewError" class="assistant-error" role="alert" hidden></p>
+					<div id="assistantResults" class="assistant-results" aria-live="polite" hidden></div>
+				</div>
+			</section>
+			<section id="assistantAuditView" class="assistant-card" aria-labelledby="assistantAuditTitle" hidden>
+				<div class="assistant-card-heading"><div><p class="eyebrow accent">STEP 5 · AUDIT</p><h2 id="assistantAuditTitle">AI audit log</h2></div><button id="assistantRefreshAudit" class="btn btn-secondary" type="button">Refresh</button></div>
+				<p class="assistant-audit-note">Your recent AI SQL approvals and execution outcomes. Prompts, SQL text, and returned data are not retained here.</p>
+				<div class="table-wrap assistant-audit-table-wrap">
+					<table class="assistant-audit-table">
+						<thead><tr><th>Action</th><th>Database</th><th>Rows</th><th>Query fingerprint</th><th>Time</th></tr></thead>
+						<tbody id="assistantAuditRows"><tr><td colspan="5">Loading audit events…</td></tr></tbody>
+					</table>
+				</div>
+				<p id="assistantAuditError" class="assistant-error" role="alert" hidden></p>
+			</section>
+		</div>
 	</main>
-	{% if assistant_enabled %}<script src="/static/shared/js/assistant.js?v=1" defer></script>{% endif %}
+	<script src="/static/shared/js/assistant.js?v=3" defer></script>
 </body>
 </html>

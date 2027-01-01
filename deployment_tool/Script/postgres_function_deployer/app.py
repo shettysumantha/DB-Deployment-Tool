@@ -1,5 +1,6 @@
 import os
 import hmac
+import hashlib
 import re
 import secrets
 import threading
@@ -17,13 +18,14 @@ from psycopg2.errors import CheckViolation, UniqueViolation
 from werkzeug.exceptions import HTTPException, InternalServerError
 
 from core.config.config import ADMIN_BOOTSTRAP_PASSKEY, DEBUG, EXPECTED_FUNCTIONS, EXPECTED_TABLES, HOST, PG_DEFAULTS, PG_PASSWORD, PORT, SECRET_KEY, SESSION_TIMEOUT_MINUTES, TABLE_NAME_PATTERN
-from core.ai_assistant.ollama_service import AssistantError, UnsafePromptError, assistant_enabled, configured_model, generate_answer
+from core.airflow.airflow_client import AIRFLOW_DAG_DESCRIPTIONS, AIRFLOW_DAG_IDS, AirflowError, airflow_base_url_from_environment, airflow_client_from_environment
+from core.ai_assistant.ollama_service import AssistantError, UnsafePromptError, assistant_enabled, configured_model, generate_answer, generate_sql
 from core.database.db_service import clean_config, safe_error, test_connection
 from core.error_logging import DatabaseErrorLogHandler, list_error_logs
 from core.module_registry.module_service import ModuleCodeConflictError, check_module_health, convert_menu_to_module, create_internal_module, deregister_module, get_launch_target, get_module_by_code, list_api_endpoints, list_assignable_api_catalog, list_available_modules, list_configured_api_catalog, list_module_api_catalog_assignments, list_module_api_endpoint_assignments, list_module_permissions, list_modules as registered_modules, list_navigation_menus, list_parent_menus, module_permission, register_module, save_external_api, save_internal_api, save_module_permissions, set_api_enabled, set_module_enabled, sync_internal_api_catalog, sync_internal_api_endpoints, update_module, validate_module_registration
-from core.security.security_service import UserNotFoundError, admin_exists, audit_event, authenticate, change_password, complete_password_reset, create_bootstrap_admin, create_user, credential_reveal_is_locked, delete_menu, get_profile, get_user_management_detail, get_user_management_edit_data, has_permission, initialize_security, list_menus, list_modules, list_role_permissions, list_roles, list_user_management_data, list_user_management_page, list_users, logout, record_failed_login, request_password_reset, save_menu, save_permissions, save_role, update_profile, update_user, user_has_role, user_menus, user_roles, user_session_state, verify_user_password
+from core.security.security_service import UserNotFoundError, admin_exists, audit_event, authenticate, change_password, complete_password_reset, create_bootstrap_admin, create_user, credential_reveal_is_locked, delete_menu, get_profile, get_user_management_detail, get_user_management_edit_data, has_permission, initialize_security, list_menus, list_modules, list_role_permissions, list_roles, list_user_management_data, list_user_management_page, list_users, logout, record_failed_login, request_password_reset, save_menu, save_permissions, save_role, security_connection, update_profile, update_user, user_has_role, user_menus, user_roles, user_session_state, verify_user_password
 from modules.database_management.credential_service import connection_config, delete_database, get_database, get_database_password, list_databases, save_database, update_database
-from modules.database_management.operations_service import execute_read_query, inspect_database, vacuum_analyze
+from modules.database_management.operations_service import execute_read_query, inspect_database, validate_read_query, vacuum_analyze
 from modules.db_compare.services.backup_service import create_backup, safe_backup_path
 from modules.db_compare.services.comparison_service import compare_functions
 from modules.db_compare.services.deployment_service import deploy_records
@@ -603,10 +605,15 @@ def dashboard():
 
 @app.get("/assistant")
 def assistant_page():
+    enabled = assistant_enabled()
+    can_run_sql = _permission_granted("SQL_QUERY_TOOL", "can_execute")
     return render_template(
         "ai_assistant/index.html",
-        assistant_enabled=assistant_enabled(),
+        assistant_enabled=enabled,
         assistant_model=configured_model(),
+        can_run_sql=can_run_sql,
+        databases=list_databases() if can_run_sql else [],
+        connected_database=_connected_database_record() if can_run_sql else None,
     )
 
 
@@ -630,6 +637,198 @@ def assistant_chat_api():
         return jsonify({"error": str(exc)}), 503
 
     return jsonify({"answer": answer})
+
+
+@app.post("/api/assistant/sql")
+def assistant_sql_api():
+    if not assistant_enabled():
+        return jsonify({"error": "The local AI assistant is disabled."}), 503
+    require_permission("SQL_QUERY_TOOL", "can_execute")
+    record = _connected_database_record()
+    if not record:
+        return jsonify({"error": "Connect to a saved database connection first."}), 409
+
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or not isinstance(payload.get("message"), str):
+        return jsonify({"error": "Enter a question for the assistant."}), 400
+
+    try:
+        sql = generate_sql(payload["message"])
+        validate_read_query(sql)
+    except UnsafePromptError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except ValueError as exc:
+        return jsonify({"error": f"The generated query was rejected: {exc}"}), 422
+    except AssistantError as exc:
+        return jsonify({"error": str(exc)}), 503
+
+    return jsonify({"sql": sql})
+
+
+@app.post("/api/assistant/execute")
+def assistant_execute_sql_api():
+    require_permission("SQL_QUERY_TOOL", "can_execute")
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"error": "A JSON object is required."}), 400
+    if payload.get("approved") is not True:
+        return jsonify({"error": "Review and approve the query before execution."}), 400
+
+    record = _connected_database_record()
+    if not record:
+        return jsonify({"error": "Connect to a saved database connection first."}), 409
+    g.database_error_context = {
+        "id": record["id"],
+        "name": record["databaseName"],
+        "host": record["host"],
+    }
+
+    try:
+        sql = validate_read_query(payload.get("sql"))
+    except ValueError as exc:
+        audit_event(
+            "AI_SQL_BLOCKED",
+            actor_id=session["user_id"],
+            details={"database_id": record["id"], "reason": "query_validation"},
+        )
+        return jsonify({"error": str(exc)}), 400
+
+    sql_hash = hashlib.sha256(sql.encode("utf-8")).hexdigest()
+    audit_details = {
+        "database_id": record["id"],
+        "database_name": record["databaseName"],
+        "sql_sha256": sql_hash,
+    }
+    audit_event(
+        "AI_SQL_EXECUTION_APPROVED",
+        actor_id=session["user_id"],
+        details=audit_details,
+    )
+
+    try:
+        result = execute_read_query(
+            _payload_config({"database_id": record["id"]}),
+            sql,
+        )
+    except ValueError as exc:
+        audit_event(
+            "AI_SQL_EXECUTION_FAILED",
+            actor_id=session["user_id"],
+            details={**audit_details, "error_type": type(exc).__name__},
+        )
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        app.logger.exception(
+            "AI assistant query failed for saved database connection %s",
+            record["id"],
+        )
+        audit_event(
+            "AI_SQL_EXECUTION_FAILED",
+            actor_id=session["user_id"],
+            details={**audit_details, "error_type": type(exc).__name__},
+        )
+        status = 503 if isinstance(exc, psycopg2.OperationalError) else 400
+        return jsonify({"error": safe_error(exc)}), status
+
+    audit_event(
+        "AI_SQL_EXECUTED",
+        actor_id=session["user_id"],
+        details={
+            **audit_details,
+            "row_count": len(result["rows"]),
+            "truncated": result["truncated"],
+        },
+    )
+    return jsonify(result)
+
+
+@app.get("/api/assistant/audit-log")
+def assistant_audit_log_api():
+    with security_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT action, details, created_at
+                FROM app_security.audit_logs
+                WHERE user_id = %s
+                  AND action LIKE 'AI!_SQL!_%%' ESCAPE '!'
+                ORDER BY created_at DESC, audit_id DESC
+                LIMIT 100
+                """,
+                (session["user_id"],),
+            )
+            rows = cur.fetchall()
+
+    events = []
+    for action, details, created_at in rows:
+        details = details if isinstance(details, dict) else {}
+        events.append({
+            "action": action,
+            "database": details.get("database_name", "—"),
+            "row_count": details.get("row_count"),
+            "sql_sha256": details.get("sql_sha256"),
+            "timestamp": created_at.isoformat(),
+        })
+    return jsonify({"events": events})
+
+
+@app.get("/airflow")
+def airflow_page():
+    try:
+        airflow_base_url = airflow_base_url_from_environment()
+    except AirflowError:
+        airflow_base_url = ""
+    airflow_api_configured = bool(
+        airflow_base_url
+        and os.getenv("AIRFLOW_API_USERNAME", "").strip()
+        and os.getenv("AIRFLOW_API_PASSWORD", "")
+    )
+    airflow_dags = [
+        {"dag_id": dag_id, **AIRFLOW_DAG_DESCRIPTIONS[dag_id]}
+        for dag_id in AIRFLOW_DAG_IDS
+    ]
+    can_manage_airflow = (
+        _permission_granted("SQL_QUERY_TOOL", "can_execute")
+        or _permission_granted("DATABASE_HEALTH", "can_execute")
+    )
+    return render_template(
+        "airflow/index.html",
+        airflow_base_url=airflow_base_url,
+        airflow_api_configured=airflow_api_configured,
+        airflow_dags=airflow_dags,
+        can_manage_airflow=can_manage_airflow,
+    )
+
+
+@app.get("/api/airflow/overview")
+def airflow_overview_api():
+    require_any_permission(
+        "SQL_QUERY_TOOL",
+        "DATABASE_HEALTH",
+        permission="can_execute",
+    )
+    try:
+        return jsonify(airflow_client_from_environment().overview())
+    except AirflowError as exc:
+        return jsonify({"error": str(exc)}), exc.status_code
+
+
+@app.post("/api/airflow/dags/<dag_id>/runs")
+def trigger_airflow_dag_api(dag_id):
+    require_any_permission(
+        "SQL_QUERY_TOOL",
+        "DATABASE_HEALTH",
+        permission="can_execute",
+    )
+    if dag_id not in AIRFLOW_DAG_DESCRIPTIONS:
+        return jsonify({"error": "This Airflow workflow is not available."}), 404
+
+    run_id = f"manual__{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}_{secrets.token_hex(4)}"
+    try:
+        run = airflow_client_from_environment().trigger_dag(dag_id, run_id)
+    except AirflowError as exc:
+        return jsonify({"error": str(exc)}), exc.status_code
+    return jsonify({"run": run}), 202
 
 
 @app.get("/api/dashboard/metrics")
@@ -1783,7 +1982,7 @@ def comparison_page():
     return render_template(
         "db_compare/index.html",
         database_defaults=PG_DEFAULTS,
-        can_deploy=False,
+        can_deploy=module_permission(session["user_id"], "DB_COMPARE", "can_execute"),
     )
 
 

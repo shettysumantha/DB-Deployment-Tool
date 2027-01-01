@@ -9,12 +9,20 @@ The application uses Brevo SMTP and environment variables. Gmail OAuth, `credent
 ```text
 Deployment-Tool/
 ├── README.md
+├── airflow/
+│   ├── README.md
+│   ├── Dockerfile
+│   ├── docker-compose.yml
+│   ├── requirements.txt
+│   ├── dags/
+│   └── sql/
 └── deployment_tool/Script/postgres_function_deployer/
     ├── app.py
     ├── core/
     │   ├── config/
     │   ├── database/
     │   ├── security/
+    │   ├── airflow/
     │   └── module_registry/
     ├── modules/
     │   ├── database_management/
@@ -53,6 +61,7 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe app.py
 ```
 
 If activation is blocked, run the `Set-ExecutionPolicy` command again in the same PowerShell session. The venv can also be used without activation:
@@ -112,7 +121,7 @@ For the local Docker PostgreSQL stack in this repository, apply the application 
 
 The script points the application `.env` at the selected local database using credentials from `docker/PostgreSQL/.env`, starts the PostgreSQL and pgAdmin Compose services, then runs the canonical security schema and migrations in dependency order. Docker Desktop must be running. It never runs automatically when Flask starts.
 
-For an existing application database, manually apply each new SQL migration under `database/migrations/` before using its feature. Apply `database/migrations/20261101_module_endpoint_catalog.sql` first, then `database/migrations/20261101_database_tool_modules.sql`, followed by `database/migrations/20261101_z_module_api_catalog.sql`, `database/migrations/20261101_zz_module_api_assignments.sql`, and `database/migrations/20261101_zzz_menu_classification.sql`. Apply `database/migrations/20261201_admin_database_tool_execute_permissions.sql` afterward to ensure Admin can execute the SQL Query Tool and Database Health features, then `database/migrations/20261202_database_health_error_context.sql` to add saved-database details to captured database-operation errors. The API catalog migrations add named internal/external API records, allow modules without a parent menu, repair stale links to inactive navigation menus, align direct module access with user module assignments, and assign the DB Compare and DB Schema Tracker APIs. The last migration adds menu/module classification and external API web URLs, and removes configuration modules from normal user assignments. The Module Management API table lists only APIs linked to active modules; API selectors still offer the full catalog for assigning APIs. New installations receive the schema from `database_security.sql`. The migrations use CockroachDB-compatible PostgreSQL syntax. Migrations are never run automatically by Flask.
+For an existing application database, manually apply each new SQL migration under `database/migrations/` before using its feature. Apply `database/migrations/20261101_module_endpoint_catalog.sql` first, then `database/migrations/20261101_database_tool_modules.sql`, followed by `database/migrations/20261101_z_module_api_catalog.sql`, `database/migrations/20261101_zz_module_api_assignments.sql`, and `database/migrations/20261101_zzz_menu_classification.sql`. Apply `database/migrations/20261201_admin_database_tool_execute_permissions.sql` afterward to ensure Admin can execute the SQL Query Tool and Database Health features, then `database/migrations/20261202_database_health_error_context.sql` to add saved-database details to captured database-operation errors. Apply `database/migrations/20270101_user_details_etl_tables.sql` to create the user ETL target, flag, and staging tables. The API catalog migrations add named internal/external API records, allow modules without a parent menu, repair stale links to inactive navigation menus, align direct module access with user module assignments, and assign the DB Compare and DB Schema Tracker APIs. The last migration adds menu/module classification and external API web URLs, and removes configuration modules from normal user assignments. The Module Management API table lists only APIs linked to active modules; API selectors still offer the full catalog for assigning APIs. New installations receive the schema from `database_security.sql`. The migrations use CockroachDB-compatible PostgreSQL syntax. Migrations are never run automatically by Flask.
 
 ### Module registry
 
@@ -148,7 +157,11 @@ OLLAMA_BASE_URL=http://127.0.0.1:11434
 OLLAMA_MODEL=qwen2.5:3b
 ```
 
-Download the model with `ollama pull qwen2.5:3b`, then sign in at `/login`, open the dashboard, and select **Local AI Assistant**. The server accepts only an IPv4 loopback Ollama URL and does not follow redirects or use a remote AI provider. The assistant receives a fixed general-guidance instruction and the submitted question; it has no database access or deployment tools. Requests require the authenticated session and CSRF token. Prompts are not stored by this application, are limited in size, and common credentials and SQL patterns are rejected. Do not submit passwords, credentials, SQL, schema definitions, or production data. Run the assistant only where the local Ollama service and its model are approved.
+Download the model with `ollama pull qwen2.5:3b`, then sign in at `/login` and open **AI Assistant**. The server accepts only an IPv4 loopback Ollama URL and does not use a remote AI provider. The assistant sends the question to local Ollama to generate one PostgreSQL query; the application does not send database schemas or results to the model. A user with **SQL Query Tool · Execute** permission must connect a saved database, review the generated query, and explicitly approve execution. The existing read-only query validator, statement timeout, and result limits apply. The app audit log stores the actor, database, outcome, result count, and SQL fingerprint, but not prompts, SQL text, or result data. Requests require authentication and a CSRF token. Prompts are size-limited, and common credentials and SQL patterns are rejected. Do not submit passwords, credentials, SQL, schema definitions, or production data. Run the assistant only where the local Ollama service and its model are approved.
+
+### Airflow integration
+
+Airflow DAGs and their SQL files are kept separately under the project-level `airflow/` folder; Airflow runs in Docker independently from the Flask app. The manually triggered `ai_audit_log_summary` and daily `ai_audit_log_daily_summary` aggregate events in the existing `app_security.audit_logs` table using the Airflow PostgreSQL connection `dba_platform_readonly`. They perform no database writes and do not read prompts, SQL text, or query results. Follow [airflow/README.md](../../../airflow/README.md) to set up Airflow, grant its database account read-only access, and configure the Flask API integration. The Airflow frontend displays DAG health/run history and allows permitted users to trigger these workflows.
 
 ### Database variables
 
@@ -263,7 +276,7 @@ The existing deployment logic remains responsible for:
 - pre-deployment backup creation
 - backup registry and deployment history
 
-The notification service does not create backups. It only references or attaches files already present in the deployment result. Render's local filesystem is ephemeral, so generated SQL, backups, and the local SQLite registry can disappear after restart or redeploy. Use durable external storage or a durable database if those artifacts must survive; this project does not upload them automatically.
+The notification service does not create backups. It only references or attaches files already present in the deployment result. Backup SQL files contain database object definitions and are intentionally excluded from Git; the application does not automatically commit or upload them. Render's local filesystem is ephemeral, so generated SQL, backups, and the local SQLite registry can disappear after restart or redeploy. Use private durable storage if those artifacts must survive.
 
 A successful database deployment remains successful if email or mobile notification fails. Failure notification is attempted when a deployment returns a failure result, and notification errors are returned separately.
 
@@ -312,7 +325,7 @@ NOTIFICATION_MOBILE_TO, MOBILE_NOTIFICATION_WEBHOOK (optional)
 
 ## 10. Git Security
 
-The application directory `.gitignore` protects `.env`, `credentials.json`, `token.json`, `.venv/`, `__pycache__/`, `*.pyc`, `database_credentials.sqlite3`, `generated_scripts/`, and backups. Check before a future push:
+The application directory `.gitignore` protects `.env`, `credentials.json`, `token.json`, `.venv/`, `__pycache__/`, `*.pyc`, `database_credentials.sqlite3`, `generated_scripts/`, and backups. Backup SQL definitions are intentionally not auto-committed or pushed to GitHub. Check before a future push:
 
 ```powershell
 git status --short

@@ -30,8 +30,27 @@
 <aside class="sidebar" id="sidebar">
   <div class="sidebar-brand"><span class="brand-mark">PG</span><div><strong>DBA OPERATIONS</strong><small>PLATFORM</small></div><button class="sidebar-toggle" type="button" aria-label="Collapse navigation" title="Collapse navigation" onclick="const collapsed = document.body.classList.toggle('sidebar-collapsed'); this.setAttribute('aria-label', collapsed ? 'Expand navigation' : 'Collapse navigation'); this.title = collapsed ? 'Expand navigation' : 'Collapse navigation';">‹</button></div>
   <a class="sidebar-link sidebar-home{% if request.path in ['/', '/dashboard'] %} active{% endif %}" href="/" title="Home"{% if request.path in ['/', '/dashboard'] %} aria-current="page"{% endif %}><span class="sidebar-icon">⌂</span><span>Home</span></a>
-  <a class="sidebar-link{% if request.path == '/assistant' %} active{% endif %}" href="{{ url_for('assistant_page') }}" title="Local AI Assistant"{% if request.path == '/assistant' %} aria-current="page"{% endif %}><span class="sidebar-icon">✦</span><span>AI Assistant</span></a>
+  <div class="sidebar-group workflow-nav-group is-collapsed" data-sidebar-group="ai-assistant">
+    <button class="sidebar-link sidebar-parent" type="button" data-sidebar-toggle aria-expanded="false" aria-controls="assistant-workflow-links" title="AI Assistant">
+      <span class="sidebar-icon" aria-hidden="true">✦</span><span class="sidebar-label">AI Assistant</span><span class="sidebar-chevron" aria-hidden="true">⌄</span>
+    </button>
+    <div class="sidebar-children workflow-nav-children" id="assistant-workflow-links" role="group" aria-label="AI Assistant submenu" hidden>
+      <a class="sidebar-link" href="/assistant#ask-ai">Ask AI</a>
+      <a class="sidebar-link" href="/assistant#sql-review">SQL Review</a>
+      <a class="sidebar-link" href="/assistant#ai-audit-log">AI Audit Log</a>
+    </div>
+  </div>
+  <div class="sidebar-group workflow-nav-group is-collapsed" data-sidebar-group="airflow">
+    <button class="sidebar-link sidebar-parent" type="button" data-sidebar-toggle aria-expanded="false" aria-controls="airflow-workflow-links" title="Airflow">
+      <span class="sidebar-icon" aria-hidden="true">◉</span><span class="sidebar-label">Airflow</span><span class="sidebar-chevron" aria-hidden="true">⌄</span>
+    </button>
+    <div class="sidebar-children workflow-nav-children" id="airflow-workflow-links" role="group" aria-label="Airflow submenu" hidden>
+      <a class="sidebar-link" href="/airflow#pipelines">Pipelines</a>
+      <a class="sidebar-link" href="/airflow#run-monitor">Run Monitor</a>
+    </div>
+  </div>
   <a class="sidebar-link{% if request.path == '/profile' or request.path == '/profile/password' %} active{% endif %}" href="/profile" title="Profile"><span class="sidebar-icon">◎</span><span>Profile</span></a>
   <nav aria-label="Application navigation">{% for menu in sidebar_menus if menu.menu_code not in hidden_root_menu_codes %}{{ render_menu(menu) }}{% endfor %}</nav>
   <div class="sidebar-user"><span>{{ session.get('username') }}</span><small>{{ current_roles|join(' / ') }}</small><form method="post" action="{{ url_for('logout_route') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="sidebar-link" type="submit" title="Sign out"><span class="sidebar-icon">↪</span><span>Sign out</span></button></form></div>
 </aside>
+<script src="/static/shared/js/sidebar.js?v=1" defer></script>

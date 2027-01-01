@@ -22,6 +22,8 @@ For the complete developer setup, environment configuration, database requiremen
 deployment_tool/Script/postgres_function_deployer/README.md
 ```
 
+The local Apache Airflow setup, audit DAGs, and Flask integration are documented in [airflow/README.md](./airflow/README.md).
+
 ## Quick start
 
 ```powershell
@@ -65,7 +67,13 @@ Keep `docker/PostgreSQL/.env` private; it contains local credentials.
 ```text
 DB-Deployment-Tool/
 ├── README.md
-
+├── airflow/
+│   ├── README.md
+│   ├── Dockerfile
+│   ├── docker-compose.yml
+│   ├── requirements.txt
+│   ├── dags/
+│   └── sql/
 ├── deployment_tool/
 │   └── Script/
 │       └── postgres_function_deployer/

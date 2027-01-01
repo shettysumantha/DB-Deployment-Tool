@@ -12,6 +12,10 @@ def dollar_tag(body):
 
 
 def generate_function_sql(record):
+    definition = record.get("definition")
+    if definition:
+        return definition if definition.endswith(("\n", "\r")) else definition + "\n"
+
     tag = dollar_tag(record["body"])
     body = record["body"]
     if not body.endswith(("\n", "\r")):

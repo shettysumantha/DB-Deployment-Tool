@@ -3,6 +3,7 @@ const state = {
   filter: "ALL",
   query: "",
   comparisonType: "functions",
+  appliedKeys: null,
   pendingKeys: [],
   tdConnected: false,
   liveConnected: false,
@@ -41,6 +42,8 @@ function updateActions() {
   $("generateBtnBottom").disabled = !selected.length || deployableSelected.length !== selected.length;
   $("deployBtn").disabled = !selected.length || deployableSelected.length !== selected.length;
   $("deployBtnBottom").disabled = !selected.length || deployableSelected.length !== selected.length;
+  $("applySelectionBtn").disabled = !selected.length;
+  $("downloadCompareBtn").disabled = !state.results.length;
   if (typeof updateTableActions === "function") updateTableActions();
 }
 function clearGeneratedSql() {
@@ -296,13 +299,18 @@ async function compare() {
     showNotice(error.message, true);
   }
 }
-async function compareDashboard() {
+async function compareDashboard({ preserveSelection = false } = {}) {
   const source = $("tdForm").querySelector("[name=database_id]").value;
   const target = $("liveForm").querySelector("[name=database_id]").value;
   if (!source || !target || source === target) {
     showNotice("Select two different saved databases before comparing.", true);
     return;
   }
+  const previousFilter = state.filter;
+  const previousSelected = preserveSelection
+    ? new Set(state.results.filter((item) => item.selected).map((item) => item.key))
+    : null;
+  const appliedKeys = preserveSelection ? state.appliedKeys : null;
   const type = document.querySelector("[name=comparisonType]:checked").value;
   const search = $("comparisonSearch").value.trim();
   try {
@@ -330,12 +338,22 @@ async function compareDashboard() {
       })));
     }
     state.comparisonType = type;
-    state.results = combined;
-    state.filter = "ALL";
+    state.results = combined
+      .filter((item) => !appliedKeys || appliedKeys.has(item.key))
+      .map((item) => ({
+        ...item,
+        selected: previousSelected
+          ? previousSelected.has(item.key) && ["NEW", "MODIFIED"].includes(item.status)
+          : item.selected,
+      }));
+    state.appliedKeys = appliedKeys;
+    state.filter = preserveSelection ? previousFilter : "ALL";
     state.query = search.toLowerCase();
     $("resultSearch").value = search;
     clearGeneratedSql();
-    document.querySelectorAll("[data-filter]").forEach((button) => button.classList.toggle("active", button.dataset.filter === "ALL"));
+    document.querySelectorAll("[data-filter]").forEach((button) =>
+      button.classList.toggle("active", button.dataset.filter === state.filter),
+    );
     renderSummary();
     renderResults();
     updateActions();
@@ -349,7 +367,10 @@ function openDiff(key) {
   if (!item) return;
   $("diffTitle").textContent = `${item.name} (${item.objectType || "FUNCTION"})`;
   setDiffStatus(item.status);
-  $("deployFromDiff").classList.toggle("d-none", !["NEW", "MODIFIED"].includes(item.status));
+  $("deployFromDiff").classList.toggle(
+    "d-none",
+    document.body.dataset.canDeploy !== "true" || !["NEW", "MODIFIED"].includes(item.status),
+  );
   $("deployFromDiff").dataset.key = encodeURIComponent(key);
   const left = item.live?.definition || "Function does not exist in Live";
   const right =
@@ -364,10 +385,10 @@ function openDiff(key) {
       const cls = part.added ? "added" : part.removed ? "removed" : "";
       if (!part.added)
         leftHtml += `<div class="diff-line ${cls}">${escapeHtml(line) || " "}</div>`;
-      else leftHtml += '<div class="diff-line empty"> </div>';
+      else leftHtml += '<div class="diff-line empty missing"> </div>';
       if (!part.removed)
         rightHtml += `<div class="diff-line ${cls}">${escapeHtml(line) || " "}</div>`;
-      else rightHtml += '<div class="diff-line empty"> </div>';
+      else rightHtml += '<div class="diff-line empty missing"> </div>';
     });
   });
   $("diffView").innerHTML =
@@ -405,6 +426,7 @@ function openConfirm(keys) {
   bootstrap.Modal.getOrCreateInstance($("confirmModal")).show();
 }
 async function deploy() {
+  let deployedAny = false;
   try {
     const selected = state.pendingKeys
       .map((key) => state.results.find((item) => item.key === key))
@@ -425,15 +447,20 @@ async function deploy() {
           }),
         },
       ));
+      deployedAny = true;
     }
     bootstrap.Modal.getInstance($("confirmModal")).hide();
+    await compareDashboard({ preserveSelection: true });
+    await loadHistory();
     const notificationErrors = responses.flatMap((response) => response.notification?.errors || []);
     showNotice(notificationErrors.length
       ? `Deployment completed, but notification failed: ${notificationErrors.join("; ")}`
       : `Deployment committed for ${selected.length} selected object(s).`);
-    await compareDashboard();
-    await loadHistory();
   } catch (error) {
+    if (deployedAny) {
+      await compareDashboard({ preserveSelection: true });
+      await loadHistory();
+    }
     showNotice(error.message, true);
   }
 }
@@ -489,6 +516,24 @@ function selectStatus(status) {
     .forEach((item) => { item.selected = true; });
   renderResults();
   updateActions();
+}
+function applySelection() {
+  const selected = state.results.filter((item) => item.selected);
+  if (!selected.length) {
+    showNotice("Select at least one function or table before applying the selection.", true);
+    return;
+  }
+  const removedCount = state.results.length - selected.length;
+  state.appliedKeys = new Set(selected.map((item) => item.key));
+  state.results = selected;
+  state.filter = "ALL";
+  clearGeneratedSql();
+  renderSummary();
+  renderResults();
+  updateActions();
+  showNotice(
+    `Showing ${selected.length} selected object(s); removed ${removedCount} unchecked object(s). Click Compare to restore all results.`,
+  );
 }
 async function loadHistory() {
   try {
@@ -583,7 +628,8 @@ document.querySelectorAll("[data-filter]").forEach((btn) =>
 document
   .querySelectorAll(".save-connect")
   .forEach((button) => (button.type = "button"));
-$("compareDashboardBtn").addEventListener("click", compareDashboard);
+$("compareDashboardBtn").addEventListener("click", () => compareDashboard());
+$("applySelectionBtn").addEventListener("click", applySelection);
 document.querySelectorAll("[name=comparisonType]").forEach((input) =>
   input.addEventListener("change", () => {
     $("comparisonSearch").placeholder =
@@ -611,6 +657,40 @@ $("deployFromDiff").addEventListener("click", () => {
   if (!key) return;
   bootstrap.Modal.getInstance($("diffModal"))?.hide();
   openConfirm([key]);
+});
+$("downloadCompareBtn").addEventListener("click", () => {
+  if (!state.results.length) return;
+  const timestamp = new Date().toISOString().replace(/[-:]/g, "").slice(0, 15);
+  const sections = state.results.map((item) => {
+    const changes = item.changes?.length
+      ? `\nCHANGES:\n${item.changes.join("\n")}`
+      : "";
+    return [
+      `${item.objectType} | ${item.key}`,
+      `Status: ${item.status}`,
+      changes,
+      "",
+      "LIVE / CURRENT:",
+      item.live?.definition || "Not present",
+      "",
+      "T&D / PROPOSED:",
+      item.source?.definition || "Not present",
+    ].join("\n");
+  });
+  const report = [
+    "DATABASE COMPARISON",
+    `Type: ${state.comparisonType}`,
+    `Generated: ${new Date().toISOString()}`,
+    `Objects: ${state.results.length}`,
+    "",
+    ...sections,
+  ].join("\n\n");
+  const url = URL.createObjectURL(new Blob([report], { type: "text/plain;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `database_comparison_${timestamp}.txt`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
 });
 $("generateBtnBottom").addEventListener("click", generate);
 $("deployBtnBottom").addEventListener("click", () => {
