@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="csrf-token" content="{{ csrf_token }}">
+	<title>Airflow | DBA Operations Platform</title>
+	<link rel="stylesheet" href="/static/shared/css/style.css?v=enterprise3">
+	<link rel="stylesheet" href="/static/shared/css/airflow.css?v=3">
+</head>
+<body class="app-page airflow-page" data-can-manage-airflow="{{ 'true' if can_manage_airflow else 'false' }}" data-airflow-configured="{{ 'true' if airflow_api_configured else 'false' }}">
+	{% include 'shared/partials_sidebar.html' %}
+	<header class="topbar dashboard-topbar">
+		<div class="page-shell dashboard-topbar-inner">
+			<div class="brand"><span class="brand-mark">PG</span><div><div class="eyebrow">DBA OPERATIONS PLATFORM</div><h1>Airflow</h1></div></div>
+			<div class="header-user"><strong>{{ session.get('username') }}</strong><span>{{ current_roles|join(' / ') }}</span></div>
+		</div>
+	</header>
+	<main class="main-content airflow-content">
+		<header class="app-header airflow-heading">
+			<div><p class="eyebrow accent">WORKFLOW ORCHESTRATION</p><h1 id="airflowPageTitle">Airflow pipelines</h1><p>Review audit workflows and monitor their execution history.</p></div>
+			<div class="airflow-heading-actions">
+				<button id="airflowRefresh" class="btn btn-secondary" type="button"{% if not airflow_api_configured or not can_manage_airflow %} disabled{% endif %}>Refresh status</button>
+				{% if airflow_base_url %}<a class="btn btn-primary" href="{{ airflow_base_url }}" target="_blank" rel="noopener noreferrer">Open Airflow <span aria-hidden="true">↗</span></a>{% else %}<span class="airflow-status">AIRFLOW URL NOT CONFIGURED</span>{% endif %}
+			</div>
+		</header>
+		<p id="airflowError" class="airflow-error" role="alert" hidden></p>
+		<div class="airflow-grid">
+			<section id="pipelines" class="airflow-card airflow-pipelines">
+				<div class="airflow-card-heading"><div><p class="eyebrow accent">PIPELINES</p><h2>DAGs</h2></div></div>
+				<p class="airflow-intro">These DAGs read aggregate data from <code>app_security.audit_logs</code>. They never modify audit records or retrieve prompts, SQL text, or query results.</p>
+				{% if not airflow_api_configured %}
+					<p class="airflow-callout" role="status">Configure <code>AIRFLOW_BASE_URL</code>, <code>AIRFLOW_API_USERNAME</code>, and <code>AIRFLOW_API_PASSWORD</code> in the Flask app environment to enable run monitoring.</p>
+				{% elif not can_manage_airflow %}
+					<p class="airflow-callout" role="status">Run monitoring and triggering require SQL Query Tool or Database Health execute permission.</p>
+				{% endif %}
+				<div class="airflow-connection-status" aria-live="polite">
+					<strong>Airflow API</strong>
+					<span id="airflowApiStatus">{% if airflow_api_configured and can_manage_airflow %}Connecting…{% elif not airflow_api_configured %}Not configured{% else %}Execute permission required{% endif %}</span>
+					<span id="airflowHealthComponents"></span>
+				</div>
+				<div class="table-wrap airflow-pipelines-table-wrap">
+					<table class="airflow-pipelines-table">
+						<thead><tr><th>DAG</th><th>Schedule</th><th>Status</th><th>Action</th></tr></thead>
+						<tbody>
+							{% for dag in airflow_dags %}
+								<tr data-dag-id="{{ dag.dag_id }}">
+									<td><code>{{ dag.dag_id }}</code><small>{{ dag.description }}</small></td>
+									<td>{{ dag.schedule }}</td>
+									<td><span class="airflow-status airflow-dag-state" data-dag-state="{{ dag.dag_id }}">{% if airflow_api_configured and can_manage_airflow %}Checking{% elif not airflow_api_configured %}Not configured{% else %}No access{% endif %}</span></td>
+									<td><button class="btn btn-primary airflow-trigger" type="button" data-dag-id="{{ dag.dag_id }}" disabled>Trigger run</button></td>
+								</tr>
+							{% endfor %}
+						</tbody>
+					</table>
+				</div>
+			</section>
+			<section id="run-monitor" class="airflow-card airflow-monitor-card" hidden>
+				<div class="airflow-card-heading"><div><p class="eyebrow accent">RUN MONITOR</p><h2>Execution details</h2></div></div>
+				<p>Live run state, logical date, and timestamps come from the Airflow REST API. Use Airflow for task-level logs.</p>
+				<div class="table-wrap airflow-runs-wrap">
+					<table class="airflow-runs-table">
+						<thead><tr><th>DAG</th><th>Run ID</th><th>State</th><th>Logical date</th><th>Started</th><th>Finished</th></tr></thead>
+						<tbody id="airflowRunRows"><tr><td colspan="6">Waiting for Airflow…</td></tr></tbody>
+					</table>
+				</div>
+				<p class="airflow-callout">Workflows use the read-only Airflow database connection <code>dba_platform_readonly</code>.</p>
+			</section>
+		</div>
+	</main>
+	<script src="/static/shared/js/airflow.js?v=2" defer></script>
+</body>
+</html>

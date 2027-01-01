@@ -103,11 +103,7 @@ def _ollama_endpoint():
     return str(address), port
 
 
-def generate_answer(prompt):
-    if not assistant_enabled():
-        raise AssistantError("The local AI assistant is disabled.")
-
-    safe_prompt = _validate_prompt(prompt)
+def _generate_completion(prompt, instruction):
     model = configured_model()
     if not model or len(model) > 128 or not re.fullmatch(r"[A-Za-z0-9._:-]+", model):
         raise AssistantError("OLLAMA_MODEL is missing or invalid.")
@@ -116,10 +112,7 @@ def generate_answer(prompt):
     payload = json.dumps({
         "model": model,
         "prompt": (
-            "You are a local assistant for a PostgreSQL deployment application. "
-            "Give concise general guidance. You have no access to the application, "
-            "databases, credentials, or deployment actions. Do not request secrets "
-            "or SQL definitions.\n\nQuestion:\n" + safe_prompt
+            instruction + "\n\nRequest:\n" + prompt
         ),
         "stream": False,
         "options": {"num_predict": 512, "temperature": 0.2},
@@ -168,3 +161,37 @@ def generate_answer(prompt):
     if not isinstance(answer, str) or not answer.strip():
         raise AssistantError("The local Ollama service returned an empty response.")
     return answer.strip()
+
+
+def generate_answer(prompt):
+    if not assistant_enabled():
+        raise AssistantError("The local AI assistant is disabled.")
+
+    safe_prompt = _validate_prompt(prompt)
+    return _generate_completion(
+        safe_prompt,
+        "You are a local assistant for a PostgreSQL deployment application. "
+        "Give concise general guidance. You have no access to the application, "
+        "databases, credentials, or deployment actions. Do not request secrets "
+        "or SQL definitions.",
+    )
+
+
+def generate_sql(prompt):
+    if not assistant_enabled():
+        raise AssistantError("The local AI assistant is disabled.")
+
+    safe_prompt = _validate_prompt(prompt)
+    answer = _generate_completion(
+        safe_prompt,
+        "Generate exactly one PostgreSQL read-only SELECT query for the user's "
+        "request. Never generate data-changing statements, multiple statements, "
+        "or queries that read secrets or files. Return SQL only, without "
+        "Markdown fences or explanations. Do not invent application table names.",
+    )
+    code_block = re.fullmatch(
+        r"```(?:sql)?\s*(.*?)\s*```",
+        answer,
+        re.IGNORECASE | re.DOTALL,
+    )
+    return (code_block.group(1) if code_block else answer).strip()
