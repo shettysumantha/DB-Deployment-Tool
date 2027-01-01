@@ -28,7 +28,7 @@
 		<div class="airflow-grid">
 			<section id="pipelines" class="airflow-card airflow-pipelines">
 				<div class="airflow-card-heading"><div><p class="eyebrow accent">PIPELINES</p><h2>DAGs</h2></div></div>
-				<p class="airflow-intro">These DAGs read aggregate data from <code>app_security.audit_logs</code>. They never modify audit records or retrieve prompts, SQL text, or query results.</p>
+				<p class="airflow-intro">Audit DAGs read aggregate data from <code>app_security.audit_logs</code>. The user-details ETL copies non-password user fields into ETL tables without changing source users.</p>
 				{% if not airflow_api_configured %}
 					<p class="airflow-callout" role="status">Configure <code>AIRFLOW_BASE_URL</code>, <code>AIRFLOW_API_USERNAME</code>, and <code>AIRFLOW_API_PASSWORD</code> in the Flask app environment to enable run monitoring.</p>
 				{% elif not can_manage_airflow %}
@@ -64,7 +64,7 @@
 						<tbody id="airflowRunRows"><tr><td colspan="6">Waiting for Airflow…</td></tr></tbody>
 					</table>
 				</div>
-				<p class="airflow-callout">Workflows use the read-only Airflow database connection <code>dba_platform_readonly</code>.</p>
+				<p class="airflow-callout">Audit and user-list workflows use <code>dba_platform_readonly</code>. The user-details ETL uses <code>dba_platform_etl</code> to write its target tables.</p>
 			</section>
 		</div>
 	</main>

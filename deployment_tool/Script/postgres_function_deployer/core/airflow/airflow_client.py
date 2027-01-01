@@ -13,6 +13,7 @@ _DEFAULT_TIMEOUT_SECONDS = 10
 AIRFLOW_DAG_IDS = (
     "ai_audit_log_summary",
     "ai_audit_log_daily_summary",
+    "user_details_etl",
 )
 AIRFLOW_DAG_DESCRIPTIONS = {
     "ai_audit_log_summary": {
@@ -21,6 +22,10 @@ AIRFLOW_DAG_DESCRIPTIONS = {
     },
     "ai_audit_log_daily_summary": {
         "description": "Daily aggregate of AI SQL audit events by action.",
+        "schedule": "Daily",
+    },
+    "user_details_etl": {
+        "description": "Incrementally syncs changed user fields into ETL tables.",
         "schedule": "Daily",
     },
 }

@@ -81,3 +81,39 @@ class AirflowClientTests(unittest.TestCase):
         self.assertEqual(overview["dags"][0]["runs"], [{"dag_run_id": "manual__123"}])
         self.assertEqual(overview["dags"][1]["runs"], [])
         dag_runs.assert_called_once_with("ai_audit_log_summary")
+
+    def test_dags_includes_the_user_details_etl_workflow(self):
+        client = AirflowClient("http://localhost:8080", "user", "password")
+        with patch.object(
+            client,
+            "_request",
+            return_value={
+                "dags": [
+                    {"dag_id": "ai_audit_log_summary", "is_active": True, "is_paused": False},
+                    {"dag_id": "ai_audit_log_daily_summary", "is_active": True, "is_paused": False},
+                    {"dag_id": "user_details_etl", "is_active": True, "is_paused": False},
+                ]
+            },
+        ):
+            dags = client.dags()
+
+        user_etl = next(dag for dag in dags if dag["dag_id"] == "user_details_etl")
+        self.assertTrue(user_etl["available"])
+        self.assertEqual(user_etl["schedule"], "Daily")
+
+    def test_user_details_etl_can_be_triggered(self):
+        client = AirflowClient("http://localhost:8080", "user", "password")
+        with patch.object(
+            client,
+            "_request",
+            return_value={"dag_run_id": "manual__123", "state": "queued"},
+        ) as request:
+            run = client.trigger_dag("user_details_etl", "manual__123")
+
+        self.assertEqual(run["dag_id"], "user_details_etl")
+        self.assertEqual(run["state"], "queued")
+        request.assert_called_once_with(
+            "POST",
+            "dags/user_details_etl/dagRuns",
+            {"dag_run_id": "manual__123", "conf": {}},
+        )

@@ -383,6 +383,7 @@ class AssistantRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(b'data-airflow-configured="true"', response.data)
         self.assertIn(b'href="http://127.0.0.1:8080"', response.data)
+        self.assertIn(b"user_details_etl", response.data)
         self.assertNotIn(b"airflow-user", response.data)
         self.assertNotIn(b"airflow-secret", response.data)
 
@@ -445,6 +446,29 @@ class AssistantRouteTests(unittest.TestCase):
         call_args = client_factory.return_value.trigger_dag.call_args.args
         self.assertEqual(call_args[0], "ai_audit_log_summary")
         self.assertTrue(call_args[1].startswith("manual__"))
+
+    def test_airflow_trigger_allows_user_details_etl(self):
+        run = {
+            "dag_id": "user_details_etl",
+            "dag_run_id": "manual__123",
+            "state": "queued",
+        }
+        with patch.object(self.app_module, "_permission_granted", return_value=True), patch.object(
+            self.app_module, "airflow_client_from_environment"
+        ) as client_factory:
+            client_factory.return_value.trigger_dag.return_value = run
+            response = self.client.post(
+                "/api/airflow/dags/user_details_etl/runs",
+                json={},
+                headers={"X-CSRFToken": "test-csrf"},
+            )
+
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(response.json, {"run": run})
+        self.assertEqual(
+            client_factory.return_value.trigger_dag.call_args.args[0],
+            "user_details_etl",
+        )
 
     def test_ai_audit_log_escapes_like_wildcard_and_returns_events(self):
         timestamp = datetime(2026, 12, 31, 12, 0, tzinfo=timezone.utc)
