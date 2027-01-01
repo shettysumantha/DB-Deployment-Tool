@@ -27,7 +27,7 @@ SELECT
     source.must_change_password,
     source.session_version,
     source.is_admin
-FROM public.tbluser AS source
+FROM app_security.users AS source
 JOIN public.etl_user_flag AS control
     ON control.user_id = source.user_id
 WHERE control.flag = FALSE

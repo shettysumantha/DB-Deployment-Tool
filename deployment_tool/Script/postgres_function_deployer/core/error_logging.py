@@ -67,9 +67,7 @@ def write_error_log(
         conn.commit()
 
 
-def list_error_logs(limit=100, offset=0, search=None):
-    limit = max(1, min(int(limit), 220))
-    offset = max(0, int(offset))
+def _error_log_search_filter(search):
     search = str(search or "").strip()[:100]
     filter_clause = ""
     parameters = []
@@ -86,6 +84,13 @@ def list_error_logs(limit=100, offset=0, search=None):
         """
         search_pattern = f"%{search}%"
         parameters.extend([search_pattern] * 8)
+    return filter_clause, parameters
+
+
+def list_error_logs(limit=100, offset=0, search=None):
+    limit = max(1, min(int(limit), 220))
+    offset = max(0, int(offset))
+    filter_clause, parameters = _error_log_search_filter(search)
     parameters.extend([limit, offset])
     with security_connection() as conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cursor:
@@ -103,6 +108,17 @@ def list_error_logs(limit=100, offset=0, search=None):
                 parameters,
             )
             return [dict(row) for row in cursor.fetchall()]
+
+
+def count_error_logs(search=None):
+    filter_clause, parameters = _error_log_search_filter(search)
+    with security_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                f"SELECT COUNT(*) FROM public.tbl_errorlogs {filter_clause}",
+                parameters,
+            )
+            return cursor.fetchone()[0]
 
 
 class DatabaseErrorLogHandler(logging.Handler):

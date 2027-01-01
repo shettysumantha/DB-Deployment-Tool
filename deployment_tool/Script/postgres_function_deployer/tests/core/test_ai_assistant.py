@@ -170,6 +170,80 @@ class AssistantRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertIn("/login", response.location)
 
+    def test_force_login_clears_stale_session_and_preserves_return_target(self):
+        with patch.object(self.app_module, "admin_exists", return_value=True):
+            response = self.client.get(
+                "/login?force=1&next=%2Fairflow%23run-monitor"
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'value="/airflow#run-monitor"', response.data)
+        self.assertIn("dba_platform_session=", response.headers["Set-Cookie"])
+        with self.client.session_transaction() as user_session:
+            self.assertNotIn("user_id", user_session)
+
+    def test_login_redirects_only_to_safe_local_return_targets(self):
+        user = {
+            "user_id": 12,
+            "username": "test-user",
+            "session_version": 1,
+            "must_change_password": False,
+        }
+        with patch.object(self.app_module, "authenticate", return_value=user):
+            response = self.client.post(
+                "/login",
+                data={
+                    "identifier": "test-user",
+                    "password": "test-password",
+                    "next": "/airflow#run-monitor",
+                },
+                headers={"X-CSRFToken": "test-csrf"},
+            )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.location, "/airflow#run-monitor")
+        with self.client.session_transaction() as user_session:
+            user_session["_csrf_token"] = "test-csrf"
+
+        with patch.object(self.app_module, "authenticate", return_value=user):
+            response = self.client.post(
+                "/login",
+                data={
+                    "identifier": "test-user",
+                    "password": "test-password",
+                    "next": "//external.example/path",
+                },
+                headers={"X-CSRFToken": "test-csrf"},
+            )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.location, "/dashboard")
+
+    def test_expired_login_csrf_returns_to_login_with_a_fresh_form(self):
+        with self.client.session_transaction() as user_session:
+            user_session.clear()
+            user_session["_csrf_token"] = "current-session-token"
+
+        response = self.client.post(
+            "/login",
+            data={
+                "identifier": "test-user",
+                "password": "test-password",
+                "csrf_token": "expired-form-token",
+                "next": "/airflow#run-monitor",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("error=csrf", response.location)
+        self.assertIn("next=/airflow%23run-monitor", response.location)
+        with patch.object(self.app_module, "admin_exists", return_value=True):
+            login_response = self.client.get(response.location)
+
+        self.assertEqual(login_response.status_code, 200)
+        self.assertIn(b"Your sign-in page expired", login_response.data)
+        self.assertIn(b'value="/airflow#run-monitor"', login_response.data)
+
     def test_authenticated_assistant_page_renders_demo(self):
         with patch.object(self.app_module, "assistant_enabled", return_value=True), patch.object(
             self.app_module, "configured_model", return_value="qwen2.5:3b"
@@ -197,23 +271,64 @@ class AssistantRouteTests(unittest.TestCase):
         self.assertIn(b'id="assistantPrompt"', response.data)
         self.assertIn(b"AI_ASSISTANT_ENABLED=true", response.data)
         self.assertIn(b'data-sidebar-group="ai-assistant"', response.data)
-        self.assertIn(b'data-sidebar-group="airflow"', response.data)
         self.assertIn(b'id="assistant-workflow-links"', response.data)
-        self.assertIn(b'id="airflow-workflow-links"', response.data)
+        self.assertNotIn(b'data-sidebar-group="airflow"', response.data)
+        self.assertNotIn(b'id="airflow-workflow-links"', response.data)
         self.assertIn(b'aria-expanded="false"', response.data)
         self.assertIn(b'hidden>', response.data)
 
+    def test_airflow_sidebar_is_visible_for_roles_with_airflow_permission(self):
+        with patch.object(self.app_module, "user_menus", return_value=[
+            {"menu_code": "AIRFLOW"}
+        ]), patch.object(self.app_module, "user_roles", return_value=[]):
+            response = self.client.get("/assistant")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'data-sidebar-group="airflow"', response.data)
+        self.assertIn(b'id="airflow-workflow-links"', response.data)
+
     def test_airflow_page_separates_pipeline_and_run_monitor_views(self):
-        with patch.object(self.app_module, "user_menus", return_value=[]), patch.object(
+        with patch.object(self.app_module, "_permission_granted", return_value=True), patch.object(
+            self.app_module, "user_menus", return_value=[{"menu_code": "AIRFLOW"}]
+        ), patch.object(
             self.app_module, "user_roles", return_value=[]
+        ), patch.object(
+            self.app_module, "user_has_role", return_value=False
+        ), patch.object(
+            self.app_module, "list_registered_dags", return_value=[{
+                "dag_id": "user_details_etl",
+                "display_name": "User details ETL",
+                "description": "Incrementally syncs changed user fields.",
+            }]
         ):
             response = self.client.get("/airflow")
 
         self.assertEqual(response.status_code, 200)
         self.assertIn(b'id="airflowPageTitle">Airflow pipelines</h1>', response.data)
         self.assertIn(b'class="airflow-pipelines-table"', response.data)
+        self.assertIn(b'data-dag-id="user_details_etl"', response.data)
+        self.assertIn(b'id="airflowRunDialog"', response.data)
         self.assertIn(b'id="run-monitor"', response.data)
         self.assertIn(b'id="airflowRunRows"', response.data)
+
+    def test_airflow_page_requires_airflow_view_permission(self):
+        with patch.object(self.app_module, "_permission_granted", return_value=False):
+            response = self.client.get("/airflow")
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_airflow_page_exposes_dag_registration_to_admins(self):
+        with patch.object(self.app_module, "_permission_granted", return_value=True), patch.object(
+            self.app_module, "user_has_role", return_value=True
+        ), patch.object(self.app_module, "list_registered_dags", return_value=[]), patch.object(
+            self.app_module, "user_menus", return_value=[{"menu_code": "AIRFLOW"}]
+        ), patch.object(self.app_module, "user_roles", return_value=["ADMIN"]):
+            response = self.client.get("/airflow")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Register a deployed DAG", response.data)
+        self.assertIn(b"airflowDiscoverDags", response.data)
+        self.assertIn(b"/admin/permissions", response.data)
 
     def test_assistant_page_renders_connected_saved_database(self):
         database = {
@@ -362,6 +477,12 @@ class AssistantRouteTests(unittest.TestCase):
 
     def test_airflow_page_does_not_render_unsafe_configured_url(self):
         with patch.dict(os.environ, {"AIRFLOW_BASE_URL": "javascript:alert(1)"}), patch.object(
+            self.app_module, "_permission_granted", return_value=True
+        ), patch.object(
+            self.app_module, "list_registered_dags", return_value=[]
+        ), patch.object(
+            self.app_module, "user_has_role", return_value=False
+        ), patch.object(
             self.app_module, "user_menus", return_value=[]
         ), patch.object(self.app_module, "user_roles", return_value=[]):
             response = self.client.get("/airflow")
@@ -377,12 +498,19 @@ class AssistantRouteTests(unittest.TestCase):
             "AIRFLOW_API_PASSWORD": "airflow-secret",
         }), patch.object(self.app_module, "_permission_granted", return_value=True), patch.object(
             self.app_module, "user_menus", return_value=[]
-        ), patch.object(self.app_module, "user_roles", return_value=[]):
+        ), patch.object(self.app_module, "user_roles", return_value=[]), patch.object(
+            self.app_module, "user_has_role", return_value=False
+        ), patch.object(self.app_module, "list_registered_dags", return_value=[{
+            "dag_id": "user_details_etl",
+            "display_name": "User details ETL",
+            "description": "Incrementally syncs users.",
+        }]):
             response = self.client.get("/airflow")
 
         self.assertEqual(response.status_code, 200)
         self.assertIn(b'data-airflow-configured="true"', response.data)
         self.assertIn(b'href="http://127.0.0.1:8080"', response.data)
+        self.assertIn(b"user_details_etl", response.data)
         self.assertNotIn(b"airflow-user", response.data)
         self.assertNotIn(b"airflow-secret", response.data)
 
@@ -393,19 +521,24 @@ class AssistantRouteTests(unittest.TestCase):
         }
         with patch.object(self.app_module, "_permission_granted", return_value=True), patch.object(
             self.app_module, "airflow_client_from_environment"
-        ) as client_factory:
+        ) as client_factory, patch.object(
+            self.app_module, "list_registered_dags", return_value=[]
+        ):
             client_factory.return_value.overview.return_value = overview
-            response = self.client.get("/api/airflow/overview")
+            response = self.client.get("/api/airflow/overview?page=4")
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json, overview)
+        client_factory.return_value.overview.assert_called_once_with(
+            [], run_page=4
+        )
 
     def test_airflow_overview_returns_explicit_unavailable_error(self):
         with patch.object(self.app_module, "_permission_granted", return_value=True), patch.object(
             self.app_module,
             "airflow_client_from_environment",
             side_effect=self.app_module.AirflowError("Set AIRFLOW_BASE_URL to connect."),
-        ):
+        ), patch.object(self.app_module, "list_registered_dags", return_value=[]):
             response = self.client.get("/api/airflow/overview")
 
         self.assertEqual(response.status_code, 503)
@@ -414,7 +547,9 @@ class AssistantRouteTests(unittest.TestCase):
     def test_airflow_trigger_rejects_unregistered_dags(self):
         with patch.object(self.app_module, "_permission_granted", return_value=True), patch.object(
             self.app_module, "airflow_client_from_environment"
-        ) as client_factory:
+        ) as client_factory, patch.object(
+            self.app_module, "list_registered_dags", return_value=[]
+        ):
             response = self.client.post(
                 "/api/airflow/dags/unregistered_dag/runs",
                 json={},
@@ -432,7 +567,11 @@ class AssistantRouteTests(unittest.TestCase):
         }
         with patch.object(self.app_module, "_permission_granted", return_value=True), patch.object(
             self.app_module, "airflow_client_from_environment"
-        ) as client_factory:
+        ) as client_factory, patch.object(
+            self.app_module,
+            "list_registered_dags",
+            return_value=[{"dag_id": "ai_audit_log_summary"}],
+        ):
             client_factory.return_value.trigger_dag.return_value = run
             response = self.client.post(
                 "/api/airflow/dags/ai_audit_log_summary/runs",
@@ -445,6 +584,141 @@ class AssistantRouteTests(unittest.TestCase):
         call_args = client_factory.return_value.trigger_dag.call_args.args
         self.assertEqual(call_args[0], "ai_audit_log_summary")
         self.assertTrue(call_args[1].startswith("manual__"))
+
+    def test_airflow_trigger_allows_user_details_etl(self):
+        run = {
+            "dag_id": "user_details_etl",
+            "dag_run_id": "manual__123",
+            "state": "queued",
+        }
+        with patch.object(self.app_module, "_permission_granted", return_value=True), patch.object(
+            self.app_module, "airflow_client_from_environment"
+        ) as client_factory, patch.object(
+            self.app_module,
+            "list_registered_dags",
+            return_value=[{"dag_id": "user_details_etl"}],
+        ):
+            client_factory.return_value.trigger_dag.return_value = run
+            response = self.client.post(
+                "/api/airflow/dags/user_details_etl/runs",
+                json={},
+                headers={"X-CSRFToken": "test-csrf"},
+            )
+
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(response.json, {"run": run})
+        self.assertEqual(
+            client_factory.return_value.trigger_dag.call_args.args[0],
+            "user_details_etl",
+        )
+
+    def test_airflow_pause_route_updates_registered_dag(self):
+        with patch.object(self.app_module, "_permission_granted", return_value=True), patch.object(
+            self.app_module, "list_registered_dags", return_value=[{"dag_id": "user_details_etl"}]
+        ), patch.object(self.app_module, "airflow_client_from_environment") as client_factory:
+            client_factory.return_value.set_dag_paused.return_value = True
+            response = self.client.post(
+                "/api/airflow/dags/user_details_etl/pause",
+                json={"paused": True},
+                headers={"X-CSRFToken": "test-csrf"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json, {"dag_id": "user_details_etl", "is_paused": True})
+        client_factory.return_value.set_dag_paused.assert_called_once_with(
+            "user_details_etl", True
+        )
+
+    def test_airflow_graph_route_returns_task_progress(self):
+        graph = {
+            "dag_id": "user_details_etl",
+            "dag_run_id": "manual__123",
+            "tasks": [{"task_id": "stage", "state": "running"}],
+        }
+        with patch.object(self.app_module, "_permission_granted", return_value=True), patch.object(
+            self.app_module, "list_registered_dags", return_value=[{"dag_id": "user_details_etl"}]
+        ), patch.object(self.app_module, "airflow_client_from_environment") as client_factory:
+            client_factory.return_value.dag_graph.return_value = graph
+            response = self.client.get(
+                "/api/airflow/dags/user_details_etl/runs/manual__123/graph"
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json, graph)
+
+    def test_airflow_logs_route_returns_failed_task_logs(self):
+        logs = {
+            "logs": [{"task_id": "apply", "state": "failed", "content": "database error"}],
+            "omitted_count": 0,
+        }
+        with patch.object(self.app_module, "_permission_granted", return_value=True), patch.object(
+            self.app_module, "list_registered_dags", return_value=[{"dag_id": "user_details_etl"}]
+        ), patch.object(self.app_module, "airflow_client_from_environment") as client_factory:
+            client_factory.return_value.failed_task_logs.return_value = logs
+            response = self.client.get(
+                "/api/airflow/dags/user_details_etl/runs/manual__123/logs"
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json, logs)
+
+    def test_airflow_retry_route_retries_failed_tasks_in_the_same_run(self):
+        result = {
+            "dag_id": "user_details_etl",
+            "dag_run_id": "manual__123",
+            "retried_task_ids": ["apply"],
+            "cleared_task_count": 1,
+        }
+        with patch.object(self.app_module, "_permission_granted", return_value=True), patch.object(
+            self.app_module, "list_registered_dags", return_value=[{"dag_id": "user_details_etl"}]
+        ), patch.object(self.app_module, "airflow_client_from_environment") as client_factory:
+            client_factory.return_value.retry_failed_tasks.return_value = result
+            response = self.client.post(
+                "/api/airflow/dags/user_details_etl/runs/manual__123/retry",
+                json={},
+                headers={"X-CSRFToken": "test-csrf"},
+            )
+
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(response.json, {"retry": result})
+
+    def test_airflow_admin_can_register_a_discovered_dag(self):
+        with patch.object(self.app_module, "user_has_role", return_value=True), patch.object(
+            self.app_module, "_permission_granted", return_value=True
+        ), patch.object(self.app_module, "airflow_client_from_environment") as client_factory, patch.object(
+            self.app_module, "register_dag", return_value={
+                "dag_id": "new_etl",
+                "display_name": "New ETL",
+                "description": "New pipeline",
+            }
+        ) as register:
+            client_factory.return_value.discovered_dags.return_value = [{
+                "dag_id": "new_etl",
+                "dag_display_name": "New ETL",
+                "description": "New pipeline",
+            }]
+            response = self.client.post(
+                "/api/admin/airflow/dags",
+                json={"dag_id": "new_etl"},
+                headers={"X-CSRFToken": "test-csrf"},
+            )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json["dag"]["dag_id"], "new_etl")
+        register.assert_called_once_with("new_etl", "New ETL", "New pipeline", 7)
+
+    def test_non_admin_cannot_register_airflow_dags(self):
+        with patch.object(self.app_module, "user_has_role", return_value=False), patch.object(
+            self.app_module, "airflow_client_from_environment"
+        ) as client_factory:
+            response = self.client.post(
+                "/api/admin/airflow/dags",
+                json={"dag_id": "new_etl"},
+                headers={"X-CSRFToken": "test-csrf"},
+            )
+
+        self.assertEqual(response.status_code, 403)
+        client_factory.assert_not_called()
 
     def test_ai_audit_log_escapes_like_wildcard_and_returns_events(self):
         timestamp = datetime(2026, 12, 31, 12, 0, tzinfo=timezone.utc)

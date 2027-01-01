@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csrf-token" content="{{ csrf_token }}">
   <title>User Management | DBA Operations Platform</title>
-  <link rel="stylesheet" href="/static/shared/css/style.css?v=enterprise3">
+  <link rel="stylesheet" href="/static/shared/css/style.css?v=enterprise4">
 </head>
 <body class="app-page">
   {% include 'shared/partials_sidebar.html' %}
@@ -68,10 +68,24 @@
           </tbody>
         </table>
       </div>
-      <nav class="admin-section-heading" aria-label="User list pages">
-        {% if page > 1 %}<a class="btn btn-secondary" href="{{ url_for('admin_users', page=page - 1, page_size=page_size, q=search) }}">Previous</a>{% endif %}
-        <span>Page {{ page }} of {{ [((total + page_size - 1) // page_size), 1]|max }}</span>
-        {% if has_next %}<a class="btn btn-secondary" href="{{ url_for('admin_users', page=page + 1, page_size=page_size, q=search) }}">Next</a>{% endif %}
+      {% set total_pages = [((total + page_size - 1) // page_size), 1]|max %}
+      <nav class="page-pagination user-list-pagination" aria-label="User list pages">
+        {% if page > 1 %}
+          <a class="btn btn-secondary pagination-arrow" href="{{ url_for('admin_users', page=page - 1, page_size=page_size, q=search) }}" aria-label="Previous page">‹</a>
+        {% else %}
+          <span class="btn btn-secondary pagination-arrow is-disabled" aria-disabled="true" aria-label="No previous page">‹</span>
+        {% endif %}
+        {% set first_page = ((page - 1) // 5) * 5 + 1 %}
+        {% set last_page = [first_page + 4, total_pages]|min %}
+        {% for page_number in range(first_page, last_page + 1) %}
+          <a class="btn pagination-number {{ 'btn-primary' if page_number == page else 'btn-secondary' }}" href="{{ url_for('admin_users', page=page_number, page_size=page_size, q=search) }}" {% if page_number == page %}aria-current="page"{% endif %}>{{ page_number }}</a>
+        {% endfor %}
+        <span class="page-pagination-summary">Page {{ page }} of {{ total_pages }} · {{ total }} users</span>
+        {% if has_next %}
+          <a class="btn btn-secondary pagination-arrow" href="{{ url_for('admin_users', page=page + 1, page_size=page_size, q=search) }}" aria-label="Next page">›</a>
+        {% else %}
+          <span class="btn btn-secondary pagination-arrow is-disabled" aria-disabled="true" aria-label="No next page">›</span>
+        {% endif %}
       </nav>
     </section>
     <dialog class="user-dialog" id="userViewDialog" aria-labelledby="userViewTitle">

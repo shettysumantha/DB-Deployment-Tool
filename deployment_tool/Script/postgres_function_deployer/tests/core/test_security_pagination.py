@@ -276,12 +276,12 @@ class UserManagementRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn(b"JSON object is required", response.data)
 
-    def test_user_list_api_defaults_to_ten_and_preserves_search(self):
+    def test_user_list_api_always_uses_ten_and_preserves_search(self):
         page_rows = [{"user_id": user_id} for user_id in range(1, 12)]
         with patch.object(
             self.app_module, "list_user_management_page", return_value=(page_rows, [], [], 11)
         ) as list_page:
-            response = self.client.get("/api/admin/users?q=partial")
+            response = self.client.get("/api/admin/users?q=partial&page_size=50")
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.get_json()["users"]), 10)
@@ -305,6 +305,20 @@ class UserManagementRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(b">DB Schema Tracker 1</label>", response.data)
         self.assertNotIn(b"Database Operation Module / DB Schema Tracker / DB Schema Tracker 1", response.data)
+
+    def test_user_list_page_displays_five_numbered_pages_and_preserves_search(self):
+        with patch.object(
+            self.app_module,
+            "list_user_management_page",
+            return_value=([], [], [], 63),
+        ):
+            response = self.client.get("/admin/users?page=2&q=partial")
+
+        self.assertEqual(response.status_code, 200)
+        for page in range(1, 6):
+            self.assertIn(f"page={page}&amp;page_size=10&amp;q=partial".encode(), response.data)
+        self.assertIn(b"page=3&amp;page_size=10&amp;q=partial", response.data)
+        self.assertIn(b"aria-current=\"page\"", response.data)
 
     def test_saved_database_connection_reuses_encrypted_password_server_side(self):
         record = {

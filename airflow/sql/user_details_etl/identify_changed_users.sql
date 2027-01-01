@@ -1,6 +1,6 @@
 INSERT INTO public.etl_user_flag AS existing_flag (user_id, flag)
 SELECT source_user.user_id, FALSE
-FROM public.tbluser AS source_user
+FROM app_security.users AS source_user
 LEFT JOIN public.etl_user AS target_user
     ON target_user.user_id = source_user.user_id
 WHERE target_user.user_id IS NULL

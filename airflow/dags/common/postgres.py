@@ -8,7 +8,7 @@ from airflow.providers.postgres.hooks.postgres import PostgresHook
 
 _LOGGER = logging.getLogger(__name__)
 _SQL_ROOT = (Path(__file__).resolve().parents[2] / "sql").resolve()
-READ_ONLY_CONNECTION_ID = "dba_platform_readonly"
+READ_ONLY_CONNECTION_ID = "dba_airflow_readonly"
 ETL_CONNECTION_ID = "dba_platform_etl"
 
 
