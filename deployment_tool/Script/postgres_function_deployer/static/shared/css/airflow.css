@@ -17,27 +17,81 @@
 .airflow-card code { color: #156a62; overflow-wrap: anywhere; }
 .airflow-callout { padding: 11px 12px; border-left: 3px solid #168d80; background: #f1f7f4; }
 .airflow-intro { margin: 0 0 13px; }
+.airflow-page .btn { min-height: 42px; padding: 10px 14px; border-radius: 7px; font-size: 12px; font-weight: 650; line-height: 1.15; box-shadow: 0 2px 5px rgba(24, 39, 50, .09); transition: background-color .16s ease, border-color .16s ease, box-shadow .16s ease, transform .16s ease; }
+.airflow-page .btn:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 4px 9px rgba(24, 39, 50, .14); }
+.airflow-page .btn:focus-visible { outline: 3px solid rgba(22, 141, 128, .28); outline-offset: 2px; }
+.airflow-page .btn-primary { border-color: #087f75; background: #087f75; color: #fff; }
+.airflow-page .btn-primary:hover:not(:disabled) { border-color: #06675f; background: #06675f; color: #fff; }
+.airflow-page .btn-secondary { border-color: #c7d9d2; background: #f2f7f4; color: #24594f; }
+.airflow-page .btn-secondary:hover:not(:disabled) { border-color: #9fc4b8; background: #e5f1ec; color: #174b42; }
+.airflow-page .btn:disabled { border-color: #d8e0dc; background: #e9eeeb; color: #687773; box-shadow: none; cursor: not-allowed; opacity: .8; }
 .airflow-connection-status { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; padding: 10px 12px; border: 1px solid #e0e3de; border-radius: 4px; background: #f8f9f6; color: #687277; font-size: 11px; }
 .airflow-connection-status strong { color: #263a42; }
 .airflow-pipelines-table-wrap { margin-top: 14px; }
 .airflow-page .table-wrap table { min-width: 680px; background: #fff; color: #182732; }
 .airflow-page .table-wrap th { padding: 12px 13px; border-bottom-color: #e0e3de; color: #687277; font-size: 13px; }
-.airflow-page .table-wrap td { padding: 15px 13px; border-bottom-color: #e0e3de; color: #263a42; font-size: 14px; }
+.airflow-page .table-wrap td { padding: 15px 13px; border-bottom-color: #e0e3de; color: #263a42; font-size: 14px; vertical-align: middle; }
 .airflow-page .table-wrap tbody tr:hover { background: #f5f8f5; }
 .airflow-pipelines-table td:first-child code { color: #263a42; font-size: 12px; }
 .airflow-pipelines-table td:first-child small { display: block; margin-top: 5px; color: #687277; font-size: 10px; }
-.airflow-pipelines-table td:last-child { width: 1%; white-space: nowrap; }
+.airflow-pipelines-table td:last-child { min-width: 330px; }
 .airflow-pipelines-table .btn { white-space: nowrap; }
+.airflow-row-actions { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; }
+.airflow-row-actions .btn { flex: 0 0 auto; }
+.airflow-page .airflow-pause:not(:disabled) { border-color: #ead8ac; background: #fff7e8; color: #755b20; }
+.airflow-page .airflow-pause:hover:not(:disabled) { border-color: #d9c18b; background: #fff0d0; color: #604814; }
+.airflow-page .airflow-unregister:not(:disabled) { border-color: #e8c8c1; background: #fff4f1; color: #994638; }
+.airflow-page .airflow-unregister:hover:not(:disabled) { border-color: #dbafa5; background: #ffe9e4; color: #80372b; }
 .airflow-runs-wrap { max-height: 55vh; }
 .airflow-runs-table { min-width: 900px; }
 .airflow-runs-table td { overflow-wrap: anywhere; }
+.airflow-runs-table td:last-child { min-width: 410px; }
+.airflow-pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 7px; margin-top: 14px; }
+.airflow-pagination[hidden] { display: none; }
+.airflow-page .airflow-pagination .btn { min-width: 30px; min-height: 30px; padding: 5px 8px; font-size: 12px; }
+.airflow-page .airflow-pagination .airflow-pagination-arrow { font-size: 16px; }
+.airflow-page .airflow-pagination .btn:disabled { cursor: not-allowed; opacity: .45; }
+.airflow-pagination .airflow-pagination-summary { margin-right: auto; color: #687277; font-size: 11px; }
+.airflow-page .airflow-run-action[data-action="retry"]:not(:disabled) { border-color: #ead8ac; background: #fff7e8; color: #755b20; }
+.airflow-run-action[data-action="retry"]:hover:not(:disabled) { border-color: #d9c18b; background: #fff0d0; color: #604814; }
 .airflow-run-state { display: inline-flex; padding: 3px 6px; border-radius: 10px; background: #edf0ed; color: #526064; font: 9px "DM Mono", monospace; text-transform: uppercase; white-space: nowrap; }
 .airflow-run-state.is-success { background: #e5f3ec; color: #156a48; }
 .airflow-run-state.is-failed { background: #fff0ed; color: #ad3528; }
 .airflow-error { margin: 8px 0; color: #ad3528 !important; font-size: 12px !important; }
+.airflow-callout-error { border-left-color: #ad3528; background: #fff0ed; color: #8f2c22 !important; }
+.airflow-registry { margin-top: 18px; padding: 14px; border: 1px solid #e0e3de; border-radius: 6px; background: #f8f9f6; }
+.airflow-registry summary { color: #156a62; cursor: pointer; font-weight: 600; }
+.airflow-registry > p { margin: 10px 0; }
+.airflow-registry-controls { display: grid; grid-template-columns: auto minmax(160px, auto) minmax(220px, 1fr) auto; align-items: center; gap: 8px; }
+.airflow-registry-controls label { color: #526064; font-size: 11px; }
+.airflow-registry-controls select { min-width: 0; padding: 9px; border: 1px solid #c9d0cb; border-radius: 4px; background: #fff; color: #182732; }
+.airflow-registry-access a { color: #156a62; }
+.airflow-dialog { width: min(1120px, calc(100vw - 28px)); max-width: none; max-height: 88vh; overflow: auto; padding: 20px; border: 1px solid #c9d0cb; border-radius: 8px; background: #f7f8f5; color: #182732; }
+.airflow-dialog::backdrop { background: rgba(12, 26, 32, .62); }
+.airflow-dialog-heading { display: flex; justify-content: space-between; align-items: center; gap: 14px; }
+.airflow-dialog-heading .eyebrow { margin: 0; color: #168d80; }
+.airflow-dialog-heading h2 { margin: 4px 0 0; font-size: 20px; }
+.airflow-graph-canvas { max-width: 100%; min-height: 100px; overflow: auto; border: 1px solid #e0e3de; border-radius: 6px; background: #fff; }
+.airflow-graph-stage { position: relative; min-width: 100%; }
+.airflow-graph-edges { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
+.airflow-graph-edges path { fill: none; stroke: #9ba9a4; stroke-width: 2; }
+.airflow-graph-node { position: absolute; z-index: 1; display: flex; width: 190px; min-height: 70px; flex-direction: column; justify-content: center; gap: 7px; padding: 10px 12px; border: 1px solid #b7c5c0; border-left: 4px solid #82918c; border-radius: 6px; background: #f5f7f4; box-shadow: 0 2px 6px rgba(24, 39, 50, .08); }
+.airflow-graph-node strong { overflow-wrap: anywhere; color: #182732; font-size: 11px; }
+.airflow-graph-node small { color: #687277; font: 9px "DM Mono", monospace; text-transform: uppercase; }
+.airflow-graph-node.is-success { border-left-color: #168d62; background: #edf8f1; }
+.airflow-graph-node.is-running, .airflow-graph-node.is-queued, .airflow-graph-node.is-scheduled { border-left-color: #168d80; background: #edf7f5; }
+.airflow-graph-node.is-failed, .airflow-graph-node.is-upstream_failed, .airflow-graph-node.is-up_for_retry { border-left-color: #b63c2e; background: #fff0ed; }
+.airflow-graph-node.is-skipped { border-left-color: #a17c30; background: #fff8e8; }
+.airflow-logs-panel { margin-top: 18px; }
+.airflow-logs-panel h3 { margin: 0 0 10px; font-size: 16px; }
+.airflow-log-entry { margin: 8px 0; border: 1px solid #e0e3de; border-radius: 5px; background: #fff; }
+.airflow-log-entry summary { padding: 10px 12px; color: #ad3528; cursor: pointer; font: 11px "DM Mono", monospace; }
+.airflow-log-entry pre { max-height: 45vh; overflow: auto; margin: 0; padding: 12px; border-top: 1px solid #e0e3de; background: #182732; color: #e6f1ed; font: 11px/1.5 "DM Mono", monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 800px) {
   .airflow-heading { align-items: flex-start; flex-direction: column; padding-right: 18px; padding-left: 18px; }
   .airflow-grid { padding: 8px 18px 26px; }
   .airflow-heading-actions { align-items: flex-start; }
   .airflow-card-heading { flex-direction: column; }
+  .airflow-registry-controls { grid-template-columns: 1fr; }
+  .airflow-dialog { padding: 14px; }
 }

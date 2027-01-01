@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csrf-token" content="{{ csrf_token }}">
   <title>Application Error Logs | DBA Operations Platform</title>
-  <link rel="stylesheet" href="/static/shared/css/style.css?v=enterprise3">
-  <link rel="stylesheet" href="/static/shared/css/error-logs.css?v=1">
+  <link rel="stylesheet" href="/static/shared/css/style.css?v=enterprise4">
+  <link rel="stylesheet" href="/static/shared/css/error-logs.css?v=2">
 </head>
 <body class="app-page">
   {% include 'shared/partials_sidebar.html' %}
@@ -18,10 +18,10 @@
   </header>
   <main class="main-content admin-content">
     <header class="admin-page-heading"><div><p class="eyebrow accent">ADMINISTRATION</p><h1>Application Error Logs</h1></div></header>
-    <p class="notice">Recent application error-level log entries. Request bodies and stack traces are not stored. Results are limited to 220 records per page.</p>
+    <p class="notice">Recent application error-level log entries. Request bodies and stack traces are not stored. Results are limited to 10 records per page.</p>
     {% if log_error %}<p class="notice error" role="alert">{{ log_error }}</p>{% endif %}
     <section class="admin-section">
-      <div class="admin-section-heading"><h2>Recent errors</h2><span>Page {{ page }} · {{ page_size }} records per page</span></div>
+      <div class="admin-section-heading"><h2>Recent errors</h2><span>Page {{ page }} of {{ total_pages }} · {{ page_size }} records per page · {{ total }} total</span></div>
       <form method="get" class="admin-form">
         <label>Search<input name="q" value="{{ search }}" maxlength="100" placeholder="Module, endpoint, user, or error"></label>
         <button class="btn btn-secondary" type="submit">Search</button>
@@ -49,9 +49,22 @@
           </tbody>
         </table>
       </div>
-      <nav class="error-log-pagination" aria-label="Error log pages">
-        {% if page > 1 %}<a class="btn btn-secondary" href="{{ url_for('admin_error_logs', page=page - 1, q=search) }}">Newer errors</a>{% endif %}
-        {% if logs|length == page_size %}<a class="btn btn-secondary" href="{{ url_for('admin_error_logs', page=page + 1, q=search) }}">Older errors</a>{% endif %}
+      <nav class="error-log-pagination page-pagination" aria-label="Error log pages">
+        {% set first_page = ((page - 1) // 5) * 5 + 1 %}
+        {% set last_page = [first_page + 4, total_pages]|min %}
+        {% if page > 1 %}
+          <a class="btn btn-secondary pagination-arrow" href="{{ url_for('admin_error_logs', page=page - 1, q=search) }}" aria-label="Previous page">‹</a>
+        {% else %}
+          <span class="btn btn-secondary pagination-arrow is-disabled" aria-disabled="true" aria-label="No previous page">‹</span>
+        {% endif %}
+        {% for page_number in range(first_page, last_page + 1) %}
+          <a class="btn pagination-number {{ 'btn-primary' if page_number == page else 'btn-secondary' }}" href="{{ url_for('admin_error_logs', page=page_number, q=search) }}" {% if page_number == page %}aria-current="page"{% endif %}>{{ page_number }}</a>
+        {% endfor %}
+        {% if page < total_pages %}
+          <a class="btn btn-secondary pagination-arrow" href="{{ url_for('admin_error_logs', page=page + 1, q=search) }}" aria-label="Next page">›</a>
+        {% else %}
+          <span class="btn btn-secondary pagination-arrow is-disabled" aria-disabled="true" aria-label="No next page">›</span>
+        {% endif %}
       </nav>
     </section>
   </main>

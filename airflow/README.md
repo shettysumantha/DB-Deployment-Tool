@@ -68,21 +68,24 @@ GRANT SELECT (
   ) ON TABLE app_security.users TO dba_airflow_readonly;
 ```
 
-In Airflow **Admin → Connections**, create a PostgreSQL connection with ID `dba_platform_readonly`:
+For the local Compose deployment, configure the read-only connection in the ignored `airflow/.env` file:
 
-- Host: `postgres` (the Docker service on the shared PostgreSQL network)
-- Port: `5432`
-- Schema: the application database containing `app_security.audit_logs`
-- Login/password: the dedicated read-only role
+```env
+AIRFLOW_CONN_DBA_AIRFLOW_READONLY=postgresql://dba_airflow_readonly:<URL-encoded-password>@postgres:5432/<database-name>
+```
+
+Use host `postgres` on the shared Docker network, port `5432`, and the database containing `app_security.users`. The username/password must be the dedicated read-only PostgreSQL role. Alternatively, create an Airflow connection with ID `dba_airflow_readonly` in **Admin → Connections**. Environment-defined connections take precedence and do not appear in that page.
 
 ## Workflows
 
 - `ai_audit_log_summary` is manually triggered and reports the total AI SQL audit event count and latest event timestamp.
 - `ai_audit_log_daily_summary` runs daily and reports counts by AI SQL audit action for that interval.
 - `userslist` runs daily and returns current user records without the `password_hash` column.
-- `user_details_etl` runs daily and incrementally synchronizes changed users through staging into `etl_user`.
+- `user_details_etl` runs every 5 minutes and incrementally synchronizes changed users through staging into `etl_user`.
 
 The audit workflows are read-only and do not fetch prompt contents, generated SQL, or query results. Each audit DAG calls a function in `dags/common/audit_log.py`, which loads its corresponding parameterized query from `airflow/sql/`. The user-list DAG returns its selected columns as task output/XCom; do not expose Airflow task results to users who should not see user email or security metadata. The audit workflows do not create or modify application tables; the user ETL writes only to its separate ETL tables.
+
+`user_details_etl` runs every 5 minutes (`*/5 * * * *`) and retries failed tasks twice with a one-minute delay. `userslist` remains daily, the daily audit summary remains daily, and the aggregate audit DAG is manual. Other DAGs retain two automatic retries with a five-minute delay. The Airflow page also lets authorized users trigger a DAG manually and retry failed tasks in the same DAG run; retry clears the failed/upstream-failed tasks and their downstream tasks so the scheduler can continue that run.
 
 ## Reusable user ETL framework
 
@@ -90,26 +93,38 @@ The `user_details_etl` example uses the shared `execute_sql_file` and `execute_s
 
 Its incremental flow is:
 
-1. `identify_changed_users` compares `tbluser.updated_at` with `etl_user.updated_at`. New or changed `user_id` values are inserted into `etl_user_flag` or reset to `flag = FALSE`.
+1. `identify_changed_users` compares `app_security.users.updated_at` with `etl_user.updated_at`. New or changed `user_id` values are inserted into `etl_user_flag` or reset to `flag = FALSE`.
 2. `stage_pending_users` copies pending source rows into `etl_user_stage`, keyed by the Airflow `run_id`.
 3. `apply_staged_users` executes target deletion, insertion, flag update, and stage cleanup in one database transaction. The flag becomes `TRUE` and `pushed_at` is set only if the entire transaction succeeds.
 
-The database migration creates `public.etl_user`, `public.etl_user_flag` (`user_id`, `flag`, `pushed_at`), and `public.etl_user_stage`. Apply it with `deployment_tool/Script/postgres_function_deployer/database/apply_local_migrations.ps1`, or manually apply `database/migrations/20270101_user_details_etl_tables.sql` to an existing database. The DDL uses the supplied user column names and types matching this project's user schema; verify that `public.tbluser` has compatible types. `updated_at` must change for every source insert/update. This example does not propagate hard deletions from `tbluser`.
+The database migration creates `public.etl_user`, `public.etl_user_flag` (`user_id`, `flag`, `pushed_at`), and `public.etl_user_stage`. Apply it with `deployment_tool/Script/postgres_function_deployer/database/apply_local_migrations.ps1`, or manually apply `database/migrations/20270101_user_details_etl_tables.sql` to an existing database. The ETL reads `app_security.users` and does not copy `password_hash`; verify its selected columns and types match the ETL tables. `updated_at` must change for every source insert/update. This example does not propagate hard deletions from `app_security.users`.
 
 The target and staging rows include every configured user field except `password_hash`. The ETL tasks return only row counts to XCom; they do not log user values. Staged data is removed after a successful apply. For large tables, extend the SQL with batching rather than putting user records in XCom.
 
-Create a separate Airflow PostgreSQL connection with ID `dba_platform_etl` for this pipeline. It must use the same database as `tbluser`, with read access to the source and only the required select/insert/update/delete permissions on the ETL tables. Keep `dba_platform_readonly` for report and read-only DAGs. Do not put database credentials in DAGs or SQL files.
+The ETL DAG requires a separate PostgreSQL connection with ID `dba_platform_etl`. Create the least-privilege database role shown below, set its password securely in PostgreSQL, then add this connection URI to the ignored `airflow/.env` file:
 
-Example grants below assume all tables are in the `public` schema; change the schema names to match your database:
+```env
+AIRFLOW_CONN_DBA_PLATFORM_ETL=postgresql://dba_airflow_etl:<URL-encoded-password>@postgres:5432/<database-name>
+```
+
+Use host `postgres` on the shared Docker network, port `5432`, and the same database that contains `app_security.users`. URL-encode reserved characters in the password. Compose passes this optional variable to Airflow; environment-defined connections are resolved by DAG tasks but are not stored in Airflow's metadata database or shown in the Connections page. Recreate the Airflow container after changing `.env` so it receives the new value:
+
+```powershell
+docker compose up -d --force-recreate airflow
+```
+
+Keep `dba_airflow_readonly` for report and read-only DAGs. Do not put database credentials in DAGs or SQL files or commit them to source control.
+
+Example grants below assume the source is `app_security.users` and ETL tables are in `public`; change the schema names to match your database:
 
 ```sql
 CREATE ROLE dba_airflow_etl LOGIN;
-GRANT USAGE ON SCHEMA public TO dba_airflow_etl;
+GRANT USAGE ON SCHEMA app_security, public TO dba_airflow_etl;
 GRANT SELECT (
     user_id, username, email, full_name, is_active, created_at, updated_at,
     last_login_at, module_access_configured, must_change_password,
     session_version, is_admin
-) ON TABLE public.tbluser TO dba_airflow_etl;
+) ON TABLE app_security.users TO dba_airflow_etl;
 GRANT SELECT, INSERT, UPDATE, DELETE
     ON TABLE public.etl_user, public.etl_user_flag, public.etl_user_stage
     TO dba_airflow_etl;
@@ -119,7 +134,7 @@ If a future full-load DAG truncates a table, grant `TRUNCATE` only on that targe
 
 `execute_sql_transaction` also supports full-load pipelines: place the truncate/load statements in separate DAG-specific SQL files and call them together in one transaction. Keep incremental discovery, staging, and target-specific rules in that pipeline's SQL directory; the shared Python runner should not need edits for a new pipeline.
 
-If a DAG is listed by `docker compose exec airflow airflow dags list` but not visible in the web UI, clear the DAG-list filters and include paused DAGs. Check parse failures with `docker compose exec airflow airflow dags list-import-errors`. Unpause `user_details_etl` only after the migration and `dba_platform_etl` connection are ready:
+If a DAG is listed by `docker compose exec airflow airflow dags list` but not visible in the web UI, clear the DAG-list filters and include paused DAGs. Check parse failures with `docker compose exec airflow airflow dags list-import-errors`. Apply `database/migrations/20270102_airflow_workflow_registry.sql` to the Flask application's database before using the workflow registry or role permissions. Unpause `user_details_etl` only after the migration and `dba_platform_etl` connection are ready:
 
 ```powershell
 docker compose exec airflow airflow dags unpause user_details_etl
@@ -135,6 +150,10 @@ AIRFLOW_API_USERNAME=
 AIRFLOW_API_PASSWORD=
 ```
 
-The Flask server uses these credentials server-side only. Remote Airflow URLs must use HTTPS; HTTP is accepted only for loopback. In **AI Assistant → Airflow**, users with SQL Query Tool or Database Health execute permission can see Airflow health, deployed DAGs, recent run states/timestamps, and trigger the two allow-listed audit workflows. Detailed task logs remain in Airflow. The application does not accept arbitrary DAG IDs or proxy Airflow credentials to the browser.
+The Flask server uses these credentials server-side only. Remote Airflow URLs must use HTTPS; HTTP is accepted only for loopback. In **Airflow → Pipelines**, users with the application `AIRFLOW` view permission see registered DAGs, live state, and schedule. The `AIRFLOW` role permission is seeded to preserve access for roles that already had SQL Query Tool or Database Health execute permission; administrators can grant or revoke Airflow view, execute, and edit permissions on **Role Permissions**. Users with execute permission can manually trigger a registered DAG, inspect its graph and failed task logs, and retry failed tasks in the same run. Users with edit permission can pause or resume a DAG. Pausing stops scheduled runs; a manual trigger while paused is accepted by Airflow but remains queued until the DAG is resumed.
+
+The Flask app uses a separate `dba_platform_session` cookie so its session does not overwrite Airflow's session when both services use the same local hostname on different ports. After updating, sign in to the Flask app once to create the new cookie.
+
+Administrators can register newly deployed workflows from the Airflow page using **Register a deployed DAG**. The form discovers DAGs from Airflow and adds the selected DAG to the frontend catalog without a Flask code change. **Remove** hides a DAG from the frontend only; it does not delete the DAG or its run history from Airflow. The Airflow API account must be allowed to list DAGs and runs, read task instances and task logs, trigger DAG runs, pause/resume DAGs, and clear task instances for retries. For local development, the Airflow Admin role provides these permissions; use a dedicated least-privilege account for shared deployments. The application validates every requested DAG against its registered catalog and never sends Airflow credentials to the browser.
 
 Restart Flask after changing the environment variables.

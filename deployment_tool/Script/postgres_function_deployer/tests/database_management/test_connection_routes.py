@@ -307,7 +307,7 @@ class DatabaseConnectionRouteTests(unittest.TestCase):
         self.assertIn(b"No database connections available.", response.data)
         self.assertIn(b"Go to Database Management", response.data)
 
-    def test_error_log_page_shows_at_most_220_recent_logs(self):
+    def test_error_log_page_shows_at_most_ten_recent_logs(self):
         logged_error = {
             "error_id": 1,
             "logged_at": None,
@@ -322,7 +322,7 @@ class DatabaseConnectionRouteTests(unittest.TestCase):
             "username": "admin",
             "request_id": "test-request",
         }
-        with patch.object(
+        with patch.object(self.app_module, "count_error_logs", return_value=1), patch.object(
             self.app_module, "list_error_logs", return_value=[logged_error]
         ) as list_error_logs:
             response = self.client.get("/admin/error-logs")
@@ -330,7 +330,33 @@ class DatabaseConnectionRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"Application Error Logs", response.data)
         self.assertIn(b"test failure", response.data)
-        list_error_logs.assert_called_once_with(220, 0, "")
+        self.assertIn(b"10 records per page", response.data)
+        self.assertIn(b'aria-label="No next page"', response.data)
+        list_error_logs.assert_called_once_with(10, 0, "")
+
+    def test_error_log_api_returns_ten_rows_and_page_metadata(self):
+        with patch.object(self.app_module, "count_error_logs", return_value=11), patch.object(
+            self.app_module, "list_error_logs", return_value=[{"error_id": 11}]
+        ) as list_error_logs:
+            response = self.client.get("/api/admin/error-logs?page=2")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["page_size"], 10)
+        self.assertEqual(response.get_json()["total"], 11)
+        self.assertEqual(response.get_json()["total_pages"], 2)
+        list_error_logs.assert_called_once_with(10, 10, "")
+
+    def test_error_log_page_displays_five_numbered_pages_and_preserves_search(self):
+        with patch.object(self.app_module, "count_error_logs", return_value=64), patch.object(
+            self.app_module, "list_error_logs", return_value=[]
+        ):
+            response = self.client.get("/admin/error-logs?page=2&q=timeout")
+
+        self.assertEqual(response.status_code, 200)
+        for page in range(1, 6):
+            self.assertIn(f"page={page}&amp;q=timeout".encode(), response.data)
+        self.assertIn(b"page=3&amp;q=timeout", response.data)
+        self.assertIn(b"aria-current=\"page\"", response.data)
 
     def test_error_log_page_and_api_enforce_permission(self):
         def enforce_permission(code, permission="can_view"):

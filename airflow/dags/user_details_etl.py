@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from airflow import DAG
 from airflow.operators.python import PythonOperator
@@ -16,9 +16,9 @@ with DAG(
     dag_id="user_details_etl",
     description="Incrementally synchronize changed users into the ETL tables",
     start_date=datetime(2026, 1, 1, tzinfo=timezone.utc),
-    schedule="@daily",
+    schedule="*/5 * * * *",
     catchup=False,
-    default_args=default_args(),
+    default_args={**default_args(), "retry_delay": timedelta(minutes=1)},
     max_active_runs=1,
     tags=["dba-platform", "etl", "users"],
 ) as dag:

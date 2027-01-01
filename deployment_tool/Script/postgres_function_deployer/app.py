@@ -18,10 +18,11 @@ from psycopg2.errors import CheckViolation, UniqueViolation
 from werkzeug.exceptions import HTTPException, InternalServerError
 
 from core.config.config import ADMIN_BOOTSTRAP_PASSKEY, DEBUG, EXPECTED_FUNCTIONS, EXPECTED_TABLES, HOST, PG_DEFAULTS, PG_PASSWORD, PORT, SECRET_KEY, SESSION_TIMEOUT_MINUTES, TABLE_NAME_PATTERN
-from core.airflow.airflow_client import AIRFLOW_DAG_DESCRIPTIONS, AIRFLOW_DAG_IDS, AirflowError, airflow_base_url_from_environment, airflow_client_from_environment
+from core.airflow.airflow_client import AirflowError, airflow_base_url_from_environment, airflow_client_from_environment
+from core.airflow.registry import list_registered_dags, register_dag, unregister_dag
 from core.ai_assistant.ollama_service import AssistantError, UnsafePromptError, assistant_enabled, configured_model, generate_answer, generate_sql
 from core.database.db_service import clean_config, safe_error, test_connection
-from core.error_logging import DatabaseErrorLogHandler, list_error_logs
+from core.error_logging import DatabaseErrorLogHandler, count_error_logs, list_error_logs
 from core.module_registry.module_service import ModuleCodeConflictError, check_module_health, convert_menu_to_module, create_internal_module, deregister_module, get_launch_target, get_module_by_code, list_api_endpoints, list_assignable_api_catalog, list_available_modules, list_configured_api_catalog, list_module_api_catalog_assignments, list_module_api_endpoint_assignments, list_module_permissions, list_modules as registered_modules, list_navigation_menus, list_parent_menus, module_permission, register_module, save_external_api, save_internal_api, save_module_permissions, set_api_enabled, set_module_enabled, sync_internal_api_catalog, sync_internal_api_endpoints, update_module, validate_module_registration
 from core.security.security_service import UserNotFoundError, admin_exists, audit_event, authenticate, change_password, complete_password_reset, create_bootstrap_admin, create_user, credential_reveal_is_locked, delete_menu, get_profile, get_user_management_detail, get_user_management_edit_data, has_permission, initialize_security, list_menus, list_modules, list_role_permissions, list_roles, list_user_management_data, list_user_management_page, list_users, logout, record_failed_login, request_password_reset, save_menu, save_permissions, save_role, security_connection, update_profile, update_user, user_has_role, user_menus, user_roles, user_session_state, verify_user_password
 from modules.database_management.credential_service import connection_config, delete_database, get_database, get_database_password, list_databases, save_database, update_database
@@ -42,6 +43,7 @@ app = Flask(__name__)
 AVATAR_DIR = Path(app.instance_path) / "profile_avatars"
 app.config.update(SECRET_KEY=SECRET_KEY, MAX_CONTENT_LENGTH=2 * 1024 * 1024)
 app.config.update(
+    SESSION_COOKIE_NAME="dba_platform_session",
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=os.getenv("FLASK_COOKIE_SECURE", "false").lower() == "true",
@@ -186,6 +188,14 @@ def enforce_login():
         expected = session.get("_csrf_token", "")
         supplied = request.form.get("csrf_token", "") or request.headers.get("X-CSRFToken", "")
         if not expected or not supplied or not secrets.compare_digest(expected, supplied):
+            if request.endpoint == "login_submit":
+                next_url = request.form.get("next", "").strip()
+                session.clear()
+                app.logger.info("Login form rejected because its CSRF token was missing or expired")
+                login_args = {"error": "csrf"}
+                if next_url:
+                    login_args["next"] = next_url
+                return redirect(url_for("login", **login_args))
             abort(400)
 
     if request.path in {"/login", "/admin/bootstrap", "/admin/register", "/forgot-password", "/api/module-manifest"} or request.path.startswith("/reset-password/"):
@@ -233,12 +243,21 @@ def security_context():
 @app.get("/login")
 def login():
 
+    if request.args.get("force") == "1":
+        session.clear()
+
     if session.get("user_id"):
         return redirect(url_for("dashboard"))
 
     message = "Password changed successfully. Please login." if request.args.get("changed") else None
+    login_error = (
+        "Your sign-in page expired. Please sign in again."
+        if request.args.get("error") == "csrf"
+        else None
+    )
     return render_template(
         "authentication/login.html",
+        error=login_error,
         **login_page_context(
             admin_login_checked=request.args.get("admin") == "1",
             show_admin_access=request.args.get("admin") == "1",
@@ -301,8 +320,15 @@ def login_submit():
         })
         if user["must_change_password"]:
             return redirect(url_for("profile_password"))
-        if request.form.get("next", "").rstrip("?") == url_for("profile_password"):
+        next_url = request.form.get("next", "").strip()
+        if next_url.rstrip("?") == url_for("profile_password"):
             return redirect(url_for("profile_password"))
+        if (
+            next_url.startswith("/")
+            and not next_url.startswith("//")
+            and "\\" not in next_url
+        ):
+            return redirect(next_url)
         return redirect(url_for("dashboard"))
 
     record_failed_login(identifier)
@@ -774,6 +800,7 @@ def assistant_audit_log_api():
 
 @app.get("/airflow")
 def airflow_page():
+    require_permission("AIRFLOW", "can_view")
     try:
         airflow_base_url = airflow_base_url_from_environment()
     except AirflowError:
@@ -783,45 +810,144 @@ def airflow_page():
         and os.getenv("AIRFLOW_API_USERNAME", "").strip()
         and os.getenv("AIRFLOW_API_PASSWORD", "")
     )
-    airflow_dags = [
-        {"dag_id": dag_id, **AIRFLOW_DAG_DESCRIPTIONS[dag_id]}
-        for dag_id in AIRFLOW_DAG_IDS
-    ]
-    can_manage_airflow = (
-        _permission_granted("SQL_QUERY_TOOL", "can_execute")
-        or _permission_granted("DATABASE_HEALTH", "can_execute")
-    )
+    registry_error = None
+    try:
+        airflow_dags = list_registered_dags()
+    except psycopg2.Error:
+        app.logger.exception("Airflow workflow registry could not be loaded")
+        airflow_dags = []
+        registry_error = (
+            "The Airflow workflow registry is unavailable. Apply the "
+            "20270102_airflow_workflow_registry.sql migration."
+        )
     return render_template(
         "airflow/index.html",
         airflow_base_url=airflow_base_url,
         airflow_api_configured=airflow_api_configured,
         airflow_dags=airflow_dags,
-        can_manage_airflow=can_manage_airflow,
+        airflow_registry_error=registry_error,
+        can_manage_airflow=_permission_granted("AIRFLOW", "can_execute"),
+        can_pause_airflow=_permission_granted("AIRFLOW", "can_edit"),
+        can_admin_airflow=user_has_role(session["user_id"], "ADMIN"),
     )
 
 
 @app.get("/api/airflow/overview")
 def airflow_overview_api():
-    require_any_permission(
-        "SQL_QUERY_TOOL",
-        "DATABASE_HEALTH",
-        permission="can_execute",
-    )
+    require_permission("AIRFLOW", "can_view")
+    page = max(1, request.args.get("page", 1, type=int) or 1)
     try:
-        return jsonify(airflow_client_from_environment().overview())
+        return jsonify(
+            airflow_client_from_environment().overview(
+                list_registered_dags(),
+                run_page=page,
+            )
+        )
     except AirflowError as exc:
         return jsonify({"error": str(exc)}), exc.status_code
+    except psycopg2.Error:
+        app.logger.exception("Airflow workflow registry could not be loaded")
+        return jsonify({
+            "error": "The Airflow workflow registry is unavailable. Apply the "
+            "20270102_airflow_workflow_registry.sql migration."
+        }), 503
+
+
+@app.get("/api/admin/airflow/dags")
+def airflow_registry_options_api():
+    if not user_has_role(session["user_id"], "ADMIN"):
+        abort(403)
+    require_permission("AIRFLOW", "can_view")
+    try:
+        client = airflow_client_from_environment()
+        registered = {dag["dag_id"] for dag in list_registered_dags()}
+        dags = [
+            {
+                "dag_id": dag["dag_id"],
+                "display_name": dag.get("dag_display_name") or dag["dag_id"],
+                "description": dag.get("description") or "",
+                "schedule": (
+                    dag.get("timetable_description")
+                    or dag.get("schedule_interval")
+                    or "Unknown"
+                ),
+                "registered": dag["dag_id"] in registered,
+            }
+            for dag in client.discovered_dags()
+            if isinstance(dag.get("dag_id"), str)
+        ]
+        return jsonify({"dags": dags})
+    except AirflowError as exc:
+        return jsonify({"error": str(exc)}), exc.status_code
+    except psycopg2.Error:
+        app.logger.exception("Airflow workflow registry could not be loaded")
+        return jsonify({
+            "error": "The Airflow workflow registry is unavailable. Apply the "
+            "20270102_airflow_workflow_registry.sql migration."
+        }), 503
+
+
+@app.post("/api/admin/airflow/dags")
+def register_airflow_dag_api():
+    if not user_has_role(session["user_id"], "ADMIN"):
+        abort(403)
+    require_permission("AIRFLOW", "can_create")
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"error": "Provide an Airflow DAG ID."}), 400
+    dag_id = str(payload.get("dag_id", "")).strip()
+
+    try:
+        discovered = {
+            dag.get("dag_id"): dag
+            for dag in airflow_client_from_environment().discovered_dags()
+            if isinstance(dag.get("dag_id"), str)
+        }
+        airflow_dag = discovered.get(dag_id)
+        if airflow_dag is None:
+            return jsonify({"error": "The DAG is not currently available in Airflow."}), 404
+        registered = register_dag(
+            dag_id,
+            str(airflow_dag.get("dag_display_name") or dag_id)[:250],
+            str(airflow_dag.get("description") or "")[:4000],
+            session["user_id"],
+        )
+    except AirflowError as exc:
+        return jsonify({"error": str(exc)}), exc.status_code
+    except psycopg2.Error:
+        app.logger.exception("Airflow workflow could not be registered")
+        return jsonify({"error": "The Airflow workflow could not be registered."}), 503
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify({"dag": registered}), 201
+
+
+@app.delete("/api/admin/airflow/dags/<dag_id>")
+def unregister_airflow_dag_api(dag_id):
+    if not user_has_role(session["user_id"], "ADMIN"):
+        abort(403)
+    require_permission("AIRFLOW", "can_delete")
+    try:
+        if not unregister_dag(dag_id):
+            return jsonify({"error": "The Airflow workflow is not registered."}), 404
+    except psycopg2.Error:
+        app.logger.exception("Airflow workflow could not be unregistered")
+        return jsonify({"error": "The Airflow workflow could not be unregistered."}), 503
+    return jsonify({"success": True})
 
 
 @app.post("/api/airflow/dags/<dag_id>/runs")
 def trigger_airflow_dag_api(dag_id):
-    require_any_permission(
-        "SQL_QUERY_TOOL",
-        "DATABASE_HEALTH",
-        permission="can_execute",
-    )
-    if dag_id not in AIRFLOW_DAG_DESCRIPTIONS:
-        return jsonify({"error": "This Airflow workflow is not available."}), 404
+    require_permission("AIRFLOW", "can_execute")
+    try:
+        if dag_id not in {dag["dag_id"] for dag in list_registered_dags()}:
+            return jsonify({"error": "This Airflow workflow is not available."}), 404
+    except psycopg2.Error:
+        app.logger.exception("Airflow workflow registry could not be loaded")
+        return jsonify({
+            "error": "The Airflow workflow registry is unavailable. Apply the "
+            "20270102_airflow_workflow_registry.sql migration."
+        }), 503
 
     run_id = f"manual__{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}_{secrets.token_hex(4)}"
     try:
@@ -829,6 +955,72 @@ def trigger_airflow_dag_api(dag_id):
     except AirflowError as exc:
         return jsonify({"error": str(exc)}), exc.status_code
     return jsonify({"run": run}), 202
+
+
+@app.post("/api/airflow/dags/<dag_id>/pause")
+def set_airflow_dag_paused_api(dag_id):
+    require_permission("AIRFLOW", "can_edit")
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or not isinstance(payload.get("paused"), bool):
+        return jsonify({"error": "Choose whether to pause or resume the DAG."}), 400
+    try:
+        if dag_id not in {dag["dag_id"] for dag in list_registered_dags()}:
+            return jsonify({"error": "This Airflow workflow is not available."}), 404
+        paused = airflow_client_from_environment().set_dag_paused(
+            dag_id,
+            payload["paused"],
+        )
+    except AirflowError as exc:
+        return jsonify({"error": str(exc)}), exc.status_code
+    except psycopg2.Error:
+        app.logger.exception("Airflow workflow registry could not be loaded")
+        return jsonify({"error": "The Airflow workflow registry is unavailable."}), 503
+    return jsonify({"dag_id": dag_id, "is_paused": paused})
+
+
+@app.get("/api/airflow/dags/<dag_id>/runs/<dag_run_id>/graph")
+def airflow_run_graph_api(dag_id, dag_run_id):
+    require_permission("AIRFLOW", "can_view")
+    try:
+        if dag_id not in {dag["dag_id"] for dag in list_registered_dags()}:
+            return jsonify({"error": "This Airflow workflow is not available."}), 404
+        graph = airflow_client_from_environment().dag_graph(dag_id, dag_run_id)
+    except AirflowError as exc:
+        return jsonify({"error": str(exc)}), exc.status_code
+    except psycopg2.Error:
+        app.logger.exception("Airflow workflow registry could not be loaded")
+        return jsonify({"error": "The Airflow workflow registry is unavailable."}), 503
+    return jsonify(graph)
+
+
+@app.get("/api/airflow/dags/<dag_id>/runs/<dag_run_id>/logs")
+def airflow_run_logs_api(dag_id, dag_run_id):
+    require_permission("AIRFLOW", "can_view")
+    try:
+        if dag_id not in {dag["dag_id"] for dag in list_registered_dags()}:
+            return jsonify({"error": "This Airflow workflow is not available."}), 404
+        logs = airflow_client_from_environment().failed_task_logs(dag_id, dag_run_id)
+    except AirflowError as exc:
+        return jsonify({"error": str(exc)}), exc.status_code
+    except psycopg2.Error:
+        app.logger.exception("Airflow workflow registry could not be loaded")
+        return jsonify({"error": "The Airflow workflow registry is unavailable."}), 503
+    return jsonify(logs)
+
+
+@app.post("/api/airflow/dags/<dag_id>/runs/<dag_run_id>/retry")
+def retry_airflow_run_api(dag_id, dag_run_id):
+    require_permission("AIRFLOW", "can_execute")
+    try:
+        if dag_id not in {dag["dag_id"] for dag in list_registered_dags()}:
+            return jsonify({"error": "This Airflow workflow is not available."}), 404
+        result = airflow_client_from_environment().retry_failed_tasks(dag_id, dag_run_id)
+    except AirflowError as exc:
+        return jsonify({"error": str(exc)}), exc.status_code
+    except psycopg2.Error:
+        app.logger.exception("Airflow workflow registry could not be loaded")
+        return jsonify({"error": "The Airflow workflow registry is unavailable."}), 503
+    return jsonify({"retry": result}), 202
 
 
 @app.get("/api/dashboard/metrics")
@@ -922,14 +1114,19 @@ def require_any_permission(*menu_codes, permission="can_view"):
 def admin_error_logs():
     require_permission("ERROR_LOG")
     page = max(1, request.args.get("page", 1, type=int) or 1)
-    page_size = 220
+    page_size = 10
     search = request.args.get("q", "").strip()[:100]
     try:
+        total = count_error_logs(search)
+        total_pages = max(1, (total + page_size - 1) // page_size)
+        page = min(page, total_pages)
         logs = list_error_logs(page_size, (page - 1) * page_size, search)
         log_error = None
     except psycopg2.Error:
         app.logger.exception("Application error log records could not be loaded")
         logs = []
+        total = 0
+        total_pages = 1
         log_error = (
             "The error log table is unavailable. Apply "
             "database/migrations/20261101_module_endpoint_catalog.sql."
@@ -939,6 +1136,8 @@ def admin_error_logs():
         logs=logs,
         page=page,
         page_size=page_size,
+        total=total,
+        total_pages=total_pages,
         search=search,
         log_error=log_error,
     )
@@ -948,14 +1147,23 @@ def admin_error_logs():
 def admin_error_logs_api():
     require_permission("ERROR_LOG")
     page = max(1, request.args.get("page", 1, type=int) or 1)
-    page_size = 220
+    page_size = 10
     search = request.args.get("q", "").strip()[:100]
     try:
+        total = count_error_logs(search)
+        total_pages = max(1, (total + page_size - 1) // page_size)
+        page = min(page, total_pages)
         logs = list_error_logs(page_size, (page - 1) * page_size, search)
     except psycopg2.Error:
         app.logger.exception("Application error log records could not be loaded")
         return jsonify({"error": "Application error logs are temporarily unavailable."}), 503
-    return jsonify({"logs": logs, "page": page, "page_size": page_size})
+    return jsonify({
+        "logs": logs,
+        "page": page,
+        "page_size": page_size,
+        "total": total,
+        "total_pages": total_pages,
+    })
 
 
 @app.get("/api/menus")
@@ -1009,7 +1217,7 @@ def admin_menu_delete(menu_id):
 def admin_users():
     require_permission("USER_MANAGEMENT")
     page = max(1, request.args.get("page", 1, type=int) or 1)
-    page_size = max(1, min(100, request.args.get("page_size", 10, type=int) or 10))
+    page_size = 10
     search = request.args.get("q", "").strip()
     try:
         users, roles, modules, total = list_user_management_page(
@@ -1037,7 +1245,7 @@ def admin_users():
 def admin_users_api():
     require_permission("USER_MANAGEMENT")
     page = max(1, request.args.get("page", 1, type=int) or 1)
-    page_size = max(1, min(100, request.args.get("page_size", 10, type=int) or 10))
+    page_size = 10
     search = request.args.get("q", "").strip()
     try:
         users, _roles, _modules, total = list_user_management_page(
